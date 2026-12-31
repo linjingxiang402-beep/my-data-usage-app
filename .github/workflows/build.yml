@@ -81,6 +81,7 @@ jobs:
           shot App-读取失败 light -demo failed
           shot App-没登录 light -demo empty
           shot 登录页 light -demo empty -sheet login
+          shot 填验证码 light -demo empty -sheet code
           shot 查看出错原因 light -demo failed -sheet diagnostics
 
       - name: 编译正式版（不签名）

@@ -16,19 +16,26 @@ let someone = Credentials(email: "test@example.com", password: "not-a-real-passw
 
 final class MemoryVault: CredentialVault, @unchecked Sendable {
     var credentials: Credentials?
-    var token: String?
+    var session: LoginSession?
+    var device: String?
     var error: VaultError?
 
     init(_ credentials: Credentials? = nil, token: String? = nil) {
         self.credentials = credentials
-        self.token = token
+        session = token.map { LoginSession(access: $0, refresh: "long-\($0)") }
     }
 
     func loadCredentials() throws -> Credentials? { if let error { throw error }; return credentials }
     func saveCredentials(_ credentials: Credentials) throws { if let error { throw error }; self.credentials = credentials }
-    func loadToken() throws -> String? { if let error { throw error }; return token }
-    func saveToken(_ token: String?) throws { if let error { throw error }; self.token = token }
-    func clear() throws { if let error { throw error }; credentials = nil; token = nil }
+    func loadSession() throws -> LoginSession? { if let error { throw error }; return session }
+    func saveSession(_ session: LoginSession?) throws { if let error { throw error }; self.session = session }
+    func deviceID() throws -> String {
+        if let error { throw error }
+        let id = device ?? UUID().uuidString
+        device = id
+        return id
+    }
+    func clear() throws { if let error { throw error }; credentials = nil; session = nil; device = nil }
 }
 
 /// 假服务器：按顺序给出准备好的回应，并记下收到的请求。
@@ -47,8 +54,11 @@ final class FakeServer: HTTPTransport, @unchecked Sendable {
     init(_ answers: [Answer]) { self.answers = answers }
 
     var requests: [URLRequest] { lock.withLock { received } }
-    var logins: Int { requests.filter { $0.httpMethod == "POST" }.count }
-    var reads: Int { requests.filter { $0.httpMethod == "GET" }.count }
+    var paths: [String] { requests.map { $0.url!.path } }
+    var logins: Int { paths.filter { $0 == "/v1/auth" }.count }
+    var renewals: Int { paths.filter { $0 == "/v1/auth/refresh" }.count }
+    var reads: Int { paths.filter { $0.hasPrefix("/v1/consumption/") }.count }
+    var codesSent: Int { paths.filter { $0.hasPrefix("/v1/otp/sms/") || $0.hasPrefix("/v1/otp/email/") }.count }
 
     func add(_ more: [Answer]) { lock.withLock { answers += more } }
 
@@ -66,7 +76,17 @@ final class FakeServer: HTTPTransport, @unchecked Sendable {
     }
 }
 
-let loginOK = FakeServer.Answer.reply(200, #"{"jwt":"aaa.bbb.ccc"}"#)
+let loginOK = FakeServer.Answer.reply(200, #"{"accessToken":"aaa.bbb.ccc","refreshToken":"long.one"}"#)
+let renewOK = FakeServer.Answer.reply(200, #"{"accessToken":"new.access","refreshToken":"new.long"}"#)
+let refused = FakeServer.Answer.reply(401, #"{"error":{"code":10401,"message":"x"}}"#)
+/// 和真机上看到的回应一样的字段。
+let codeNeeded = FakeServer.Answer.reply(400, #"""
+{"uuid":"u","error":{"code":10078,"message":"x","description":null},"accessToken":"temporary","scope":"login","notifiers":[]}
+"""#)
+let wrongCode = FakeServer.Answer.reply(400, #"{"uuid":"u","error":{"code":10079,"message":"x","description":null}}"#)
+let wrongPassword = FakeServer.Answer.reply(400, #"""
+{"uuid":"u","error":{"code":20004,"message":"Bad credentials","description":null},"accessToken":null,"scope":null,"notifiers":null}
+"""#)
 func usageOK(usedMB: Double = 2048) -> FakeServer.Answer {
     .reply(200, #"{"dataFlat":51200,"bundles":[{"data":51200}],"dataConsumeAll":\#(usedMB),"dataConsumeRoamingRlah":0}"#)
 }
@@ -91,4 +111,12 @@ func temporaryStore() -> SharedStore {
 final class Clock: @unchecked Sendable {
     var date: Date
     init(_ date: Date) { self.date = date }
+}
+
+/// 做一个只有过期时间的假凭证。
+func jwt(expiringAt date: Date) -> String {
+    let payload = Data(#"{"exp":\#(Int(date.timeIntervalSince1970))}"#.utf8).base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+        .replacingOccurrences(of: "=", with: "")
+    return "head.\(payload).tail"
 }

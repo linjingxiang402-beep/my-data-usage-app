@@ -27,7 +27,7 @@ private struct Setup {
         let s = Setup(account: nil, [loginOK, usageOK()])
         #expect(await s.service.logIn(someone) == .updated)
         #expect(s.vault.credentials == someone)
-        #expect(s.vault.token == "aaa.bbb.ccc")
+        #expect(s.vault.session == LoginSession(access: "aaa.bbb.ccc", refresh: "long.one"))
         #expect(try s.store.loadUsage().reading?.usedMB == 2048)
         #expect(try s.store.loadUsage().reading?.totalMB == 102400)
         #expect(try s.store.loadStatus().report?.isSuccess == true)
@@ -46,11 +46,152 @@ private struct Setup {
         #expect(s.server.logins == 0)
     }
 
-    @Test func token过期时只登录一次() async {
-        let s = Setup(token: "old", [.reply(401, "{}"), loginOK, usageOK()])
+    // MARK: 续期
+
+    @Test func token过期时先续期_不用登录() async {
+        let s = Setup(token: "old", [refused, renewOK, usageOK()])
+        #expect(await s.service.refresh(.automatic) == .updated)
+        #expect(s.server.logins == 0)
+        #expect(s.vault.session == LoginSession(access: "new.access", refresh: "new.long"))
+        #expect(s.server.requests.last?.value(forHTTPHeaderField: "Authorization") == "Bearer new.access")
+    }
+
+    @Test func 快过期就提前续期() async {
+        let s = Setup([renewOK, usageOK()])
+        s.vault.session = LoginSession(access: jwt(expiringAt: s.clock.date), refresh: "long")
+        #expect(await s.service.refresh(.automatic) == .updated)
+        #expect(s.server.paths == ["/v1/auth/refresh", "/v1/consumption/600000000"])
+    }
+
+    @Test func 不能续期了才登录_而且只登录一次() async {
+        let s = Setup(token: "old", [refused, refused, loginOK, usageOK()])
         #expect(await s.service.refresh(.automatic) == .updated)
         #expect(s.server.logins == 1)
-        #expect(s.vault.token == "aaa.bbb.ccc")
+        #expect(s.vault.session?.access == "aaa.bbb.ccc")
+    }
+
+    @Test func 续期后还是不认_只登录一次就停() async {
+        let s = Setup(token: "old", [refused, renewOK, refused, loginOK, refused])
+        guard case .failed(let report) = await s.service.refresh(.automatic) else { Issue.record("应该失败"); return }
+        #expect(report.cause == .tokenRejected)
+        #expect(s.server.renewals == 1 && s.server.logins == 1)
+        #expect(s.guardState == .needsTap)
+    }
+
+    @Test func 续期时没网或服务器出错_不会改去登录() async {
+        for answer in [.fail(.notSent(code: -1009)), .fail(.unknownOutcome(code: -1001)), .reply(500, "{}"),
+                       .reply(429, "{}"), .reply(403, "<html>")] as [FakeServer.Answer] {
+            let s = Setup(token: "old", [refused, answer, loginOK, usageOK()])
+            guard case .failed(let report) = await s.service.refresh(.automatic) else { Issue.record("应该失败"); return }
+            #expect(report.step == .renew)
+            #expect(s.server.logins == 0)
+            #expect(s.vault.session?.access == "old")
+        }
+    }
+
+    @Test func 小组件和App同时续期_用对方换好的() async {
+        let s = Setup(token: "old", [refused, refused, usageOK()])
+        let vault = s.vault, other = LoginSession(access: "other", refresh: "other-long")
+        s.server.onRequest = { if $0.url!.path.hasSuffix("/refresh") { vault.session = other } }
+        #expect(await s.service.refresh(.automatic) == .updated)
+        #expect(s.vault.session == other)
+        #expect(s.server.logins == 0)
+    }
+
+    @Test func 续期途中换了账号_不会盖掉新账号的凭证() async {
+        let s = Setup(token: "old", [refused, renewOK, usageOK()])
+        let vault = s.vault, new = LoginSession(access: "new-account", refresh: nil)
+        s.server.onRequest = {
+            guard $0.url!.path.hasSuffix("/refresh") else { return }
+            vault.credentials = Credentials(email: "other@example.com", password: "x", phone: "600000001")
+            vault.session = new
+        }
+        #expect(await s.service.refresh(.automatic) == .skipped)
+        #expect(s.vault.session == new)
+    }
+
+    @Test func 续期途中清除账号_不会再登录() async {
+        for answer in [renewOK, refused] {
+            let s = Setup(token: "old", [refused, answer, loginOK, usageOK()])
+            let vault = s.vault
+            s.server.onRequest = { if $0.url!.path.hasSuffix("/refresh") { try! vault.clear() } }
+            #expect(await s.service.refresh(.automatic) == .skipped)
+            #expect(s.server.logins == 0)
+            #expect(s.vault.session == nil)
+        }
+    }
+
+    // MARK: 验证码
+
+    @Test func 填验证码登录的全过程() async throws {
+        let s = Setup(account: nil, [
+            codeNeeded, .reply(200, #"{"notifiers":[{"type":"sms","to":"6*****000","id":"default"}]}"#),
+            .reply(200, #"{"nextIn":60}"#), loginOK, usageOK(),
+        ])
+        guard case .codeNeeded(let challenge) = await s.service.logIn(someone) else { Issue.record("应该要验证码"); return }
+        #expect(s.guardState == .needsCode)
+        #expect(s.vault.credentials == nil && s.vault.session == nil)
+        #expect(try s.store.loadStatus().report?.cause == .codeRequired)
+
+        let destinations = try await s.service.codeDestinations(challenge).get()
+        #expect(s.server.codesSent == 0)
+        #expect(try await s.service.sendCode(challenge, to: destinations[0]).get() == 60)
+        #expect(s.server.codesSent == 1)
+
+        #expect(await s.service.logIn(someone, answer: CodeAnswer("123456", for: challenge)) == .updated)
+        #expect(s.vault.credentials == someone)
+        #expect(s.guardState == .open)
+        // 每次都用同一个设备编号，服务器才认得出来。
+        #expect(Set(s.server.requests.map { $0.value(forHTTPHeaderField: "X-Device-Id") }) == [s.vault.device])
+    }
+
+    @Test func 要验证码时不会自动登录_也不会自动发短信() async throws {
+        let s = Setup(token: "old", [refused, refused, codeNeeded])
+        guard case .failed(let report) = await s.service.refresh(.automatic) else { Issue.record("应该失败"); return }
+        #expect(report.cause == .codeRequired)
+        for _ in 0..<20 {
+            s.later(30)
+            _ = await s.service.refresh(.automatic)
+            _ = await s.service.refresh(.manual)
+        }
+        #expect(s.server.logins == 1)
+        #expect(s.server.codesSent == 0)
+        #expect(try s.store.loadStatus().report?.cause == .codeRequired)
+    }
+
+    @Test func 验证码填错不会自动再试() async throws {
+        for answer in [wrongCode, codeNeeded] {
+            let s = Setup(account: nil, [codeNeeded, answer, loginOK, usageOK()])
+            guard case .codeNeeded(let challenge) = await s.service.logIn(someone) else { Issue.record("应该要验证码"); return }
+            let code = CodeAnswer("123456", for: challenge)
+            guard case .failed(let report) = await s.service.logIn(someone, answer: code) else { Issue.record("应该失败"); return }
+            #expect(report.cause == .wrongCode)
+            #expect(report.step == .code)
+            #expect(s.guardState == .needsCode)
+            #expect(s.server.logins == 2)
+            #expect(await s.service.logIn(someone, answer: code) == .updated)
+        }
+    }
+
+    @Test func 密码不对和要验证码能分清() async throws {
+        let s = Setup(account: nil, [wrongPassword])
+        guard case .failed(let report) = await s.service.logIn(someone) else { Issue.record("应该失败"); return }
+        #expect(report.isWrongPassword)
+        #expect(report.serverCode == 20004)
+        #expect(s.guardState == .needsPassword)
+    }
+
+    @Test func 验证码过程不留下临时凭证和号码() async throws {
+        let s = Setup(account: nil, [
+            codeNeeded, .reply(500, #"{"notifiers":[{"type":"sms","to":"600000000","id":"600000000"}],"x":"temporary"}"#),
+        ])
+        guard case .codeNeeded(let challenge) = await s.service.logIn(someone) else { Issue.record("应该要验证码"); return }
+        _ = await s.service.codeDestinations(challenge)
+        #expect(try s.store.loadStatus().report?.step == .code)
+        for file in try FileManager.default.contentsOfDirectory(at: s.store.folder, includingPropertiesForKeys: nil) {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for secret in ["temporary", "600000000", "example.com"] { #expect(!text.contains(secret)) }
+        }
     }
 
     @Test func 刚读过就不重复读() async {
@@ -135,7 +276,7 @@ private struct Setup {
         let s = Setup([loginOK, usageOK()])
         let store = s.store
         s.server.onRequest = { request in
-            if request.httpMethod == "POST" { #expect(try! store.loadGuard().state == .pending) }
+            if request.url!.path == "/v1/auth" { #expect(try! store.loadGuard().state == .pending) }
         }
         _ = await s.service.refresh(.manual)
         #expect(s.server.logins == 1)
@@ -185,7 +326,7 @@ private struct Setup {
         guard case .failed(let report) = await s.service.refresh(.automatic) else { Issue.record("应该失败"); return }
         #expect(report.cause == .blocked)
         #expect(s.server.logins == 0)
-        #expect(s.vault.token == "t")
+        #expect(s.vault.session?.access == "t")
     }
 
     // MARK: 数据
@@ -217,7 +358,7 @@ private struct Setup {
         s.server.onRequest = { _ in try! vault.clear(); try! store.clear() }
         #expect(await s.service.refresh(.manual) == .skipped)
         #expect(try s.store.loadUsage() == UsageData())
-        #expect(s.vault.token == nil)
+        #expect(s.vault.session == nil)
     }
 
     @Test func 登录途中清除账号_token不会留下() async throws {
@@ -225,7 +366,7 @@ private struct Setup {
         let vault = s.vault
         s.server.onRequest = { _ in try! vault.clear() }
         #expect(await s.service.refresh(.manual) == .skipped)
-        #expect(s.vault.token == nil)
+        #expect(s.vault.session == nil)
         #expect(s.server.reads == 0)
     }
 
@@ -233,7 +374,7 @@ private struct Setup {
         let s = Setup(token: "t", [usageOK()])
         _ = await s.service.refresh(.manual)
         try s.service.clearEverything()
-        #expect(s.vault.credentials == nil && s.vault.token == nil)
+        #expect(s.vault.credentials == nil && s.vault.session == nil && s.vault.device == nil)
         #expect(try FileManager.default.contentsOfDirectory(atPath: s.store.folder.path).isEmpty)
     }
 

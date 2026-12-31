@@ -21,6 +21,11 @@ enum DemoScenario: String, CaseIterable {
         }
     }
 
+    static let codeDestinations = [
+        CodeDestination(kind: .sms, reference: "default", tail: "000"),
+        CodeDestination(kind: .email, reference: "default"),
+    ]
+
     var usage: UsageData {
         var usage = UsageData()
         guard self != .empty else { return usage }

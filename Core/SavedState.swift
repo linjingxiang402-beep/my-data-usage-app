@@ -9,6 +9,9 @@ struct SavedState: Equatable, Sendable {
 
     var lastFetchFailed: Bool { report?.isSuccess == false }
 
+    /// 光点「刷新」没有用，要打开登录页。
+    var needsLoginPage: Bool { lastFetchFailed && (loginState == .needsPassword || loginState == .needsCode) }
+
     init(hasAccount: Bool, usage: UsageData, status: FetchStatus, loginState: LoginGuard.State, now: Date) {
         self.hasAccount = hasAccount
         self.report = status.report
@@ -59,6 +62,7 @@ struct SavedState: Equatable, Sendable {
         }
         switch loginState {
         case .needsPassword: return start + "登录没有成功，App 已停止自动登录。请重新输入密码。"
+        case .needsCode: return start + "Pepephone 要验证码，App 已停止自动登录。请重新登录一次。"
         case .needsTap, .pending: return start + "登录没有成功，App 已停止自动登录。点「刷新」会再试一次。"
         case .open: return start
         }

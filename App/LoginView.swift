@@ -9,6 +9,9 @@ struct LoginView: View {
     @State private var phone = ""
     @State private var message: String?
     @State private var failure: FetchReport?
+    /// 账号密码通过了，等着填验证码。
+    @State private var waiting: (credentials: Credentials, challenge: CodeChallenge)?
+    @State private var asksForCode = false
 
     var body: some View {
         NavigationStack {
@@ -19,7 +22,7 @@ struct LoginView: View {
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    SecureField("密码", text: $password)
+                    SecureField(model.savedPassword(for: email) == nil ? "密码" : "密码（不填就用上次的）", text: $password)
                         .textContentType(.password)
                     TextField("手机号（9 位数字）", text: $phone)
                         .textContentType(.telephoneNumber)
@@ -53,7 +56,7 @@ struct LoginView: View {
                         }
                     }
                 } footer: {
-                    Text("每点一次只登录一次。登录失败不会自动重试，免得账号被锁。")
+                    Text("每点一次只登录一次。登录失败不会自动重试，免得账号被锁。Pepephone 要验证码时，下一页可以填。")
                 }
             }
             .disabled(model.isBusy)
@@ -65,8 +68,14 @@ struct LoginView: View {
                         .disabled(model.isBusy)
                 }
             }
+            .navigationDestination(isPresented: $asksForCode) {
+                if let waiting {
+                    CodeView(model: model, credentials: waiting.credentials, challenge: waiting.challenge) { dismiss() }
+                }
+            }
         }
-        .interactiveDismissDisabled(model.isBusy)
+        // 正在等验证码时，不小心往下划不能把这一页关掉。
+        .interactiveDismissDisabled(model.isBusy || asksForCode)
         .onAppear {
             guard email.isEmpty, phone.isEmpty else { return }
             let saved = model.savedLogin()
@@ -78,22 +87,30 @@ struct LoginView: View {
     private func submit() {
         message = nil
         failure = nil
+        let password = password.isEmpty ? model.savedPassword(for: email) ?? "" : password
         switch Credentials.normalized(email: email, password: password, phone: phone) {
         case .failure(let error):
             message = error.problem.message
         case .success(let credentials):
             Task {
-                if let report = await model.logIn(credentials) {
+                switch await model.logIn(credentials) {
+                case .done:
+                    dismiss()
+                case .codeNeeded(let challenge):
+                    waiting = (credentials, challenge)
+                    asksForCode = true
+                case .failed(let report):
                     failure = report
                     message = Self.message(for: report)
-                } else {
-                    dismiss()
                 }
             }
         }
     }
 
     private static func message(for report: FetchReport) -> String {
+        if report.isWrongPassword {
+            return "Pepephone 说邮箱或密码不对。先去官网试试能不能登录，再回来，连续输错可能会被锁。"
+        }
         switch (report.cause, report.statusCode) {
         case (.badStatus, 400?), (.badStatus, 401?), (.badStatus, 403?), (.badStatus, 422?), (.badStatus, 423?):
             return "没登录成功。先去 Pepephone 官网试试这个邮箱和密码，确认能登录再回来，连续输错可能会被锁。"

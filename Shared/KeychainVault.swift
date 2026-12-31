@@ -58,7 +58,7 @@ struct KeychainStorage: SharedStorage {
 /// 账号密码和 token 都只存在这里。
 struct KeychainVault: CredentialVault {
     private enum Item: String, CaseIterable {
-        case credentials, token
+        case credentials, session, device
     }
 
     private let keychain: KeychainStorage
@@ -76,16 +76,26 @@ struct KeychainVault: CredentialVault {
         try keychain.write(JSONEncoder().encode(credentials), name: Item.credentials.rawValue)
     }
 
-    func loadToken() throws -> String? {
-        try keychain.read(Item.token.rawValue).flatMap { String(data: $0, encoding: .utf8) }
+    func loadSession() throws -> LoginSession? {
+        guard let data = try keychain.read(Item.session.rawValue) else { return nil }
+        return try? JSONDecoder().decode(LoginSession.self, from: data)
     }
 
-    func saveToken(_ token: String?) throws {
-        if let token {
-            try keychain.write(Data(token.utf8), name: Item.token.rawValue)
+    func saveSession(_ session: LoginSession?) throws {
+        if let session {
+            try keychain.write(JSONEncoder().encode(session), name: Item.session.rawValue)
         } else {
-            try keychain.delete(Item.token.rawValue)
+            try keychain.delete(Item.session.rawValue)
         }
+    }
+
+    func deviceID() throws -> String {
+        if let data = try keychain.read(Item.device.rawValue), let saved = String(data: data, encoding: .utf8) {
+            return saved
+        }
+        let new = UUID().uuidString.lowercased()
+        try keychain.write(Data(new.utf8), name: Item.device.rawValue)
+        return new
     }
 
     func clear() throws {

@@ -39,18 +39,57 @@ final class HomeModel {
         await run { await $0.refresh(.manual) }
     }
 
-    /// 返回 nil 表示登录成功；否则是失败的原因。
-    func logIn(_ credentials: Credentials) async -> FetchReport? {
-        let outcome = await run { await $0.logIn(credentials) }
+    enum LoginResult {
+        case done
+        case codeNeeded(CodeChallenge)
+        case failed(FetchReport)
+    }
+
+    func logIn(_ credentials: Credentials, answer: CodeAnswer? = nil) async -> LoginResult {
+        guard let outcome = await run({ await $0.logIn(credentials, answer: answer) }) else {
+            return .failed(FetchReport(step: .login, cause: .loginInProgress))
+        }
+        switch outcome {
+        case .codeNeeded(let challenge): return .codeNeeded(challenge)
         // 登录成功但查流量失败时，也算登录好了，原因在首页显示。
-        if case .failed(let report)? = outcome, report.step == .login || report.step == .account { return report }
-        return nil
+        case .failed(let report) where [.account, .login, .code].contains(report.step): return .failed(report)
+        default: return .done
+        }
+    }
+
+    func codeDestinations(_ challenge: CodeChallenge) async -> Result<[CodeDestination], FetchFailure> {
+        #if DEBUG
+        if isDemo { return .success(DemoScenario.codeDestinations) }
+        #endif
+        return await codeStep { await $0.codeDestinations(challenge) }
+    }
+
+    func sendCode(_ challenge: CodeChallenge, to destination: CodeDestination) async -> Result<TimeInterval, FetchFailure> {
+        await codeStep { await $0.sendCode(challenge, to: destination) }
+    }
+
+    private func codeStep<Value>(
+        _ work: (RefreshService) async -> Result<Value, FetchFailure>
+    ) async -> Result<Value, FetchFailure> {
+        guard let service, !isBusy else {
+            return .failure(FetchFailure(report: FetchReport(step: .code, cause: .loginInProgress)))
+        }
+        isBusy = true
+        defer { isBusy = false }
+        return await work(service)
     }
 
     /// 登录页预先填好的邮箱和手机号，不包括密码。
     func savedLogin() -> (email: String, phone: String) {
         guard let saved = try? service?.vault.loadCredentials() else { return ("", "") }
         return (saved.email, saved.phone)
+    }
+
+    /// 手机里存着这个邮箱的密码，而且上次没说它错，就不用再输一遍。
+    func savedPassword(for email: String) -> String? {
+        guard state.loginState != .needsPassword, let saved = try? service?.vault.loadCredentials(),
+              saved.email == email.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        return saved.password
     }
 
     /// 返回 false 表示没有清干净。

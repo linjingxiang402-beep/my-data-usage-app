@@ -3,6 +3,9 @@ import SwiftUI
 struct HomeView: View {
     private enum Sheet: String, Identifiable {
         case login, diagnostics
+        #if DEBUG
+        case code
+        #endif
         var id: String { rawValue }
     }
 
@@ -37,6 +40,9 @@ struct HomeView: View {
             switch sheet {
             case .login: LoginView(model: model)
             case .diagnostics: DiagnosticsView(report: model.state.report)
+            #if DEBUG
+            case .code: CodeView.demo(model)
+            #endif
             }
         }
         .alert("没有清除干净", isPresented: $clearFailed) {
@@ -67,7 +73,9 @@ struct HomeView: View {
     }
 
     private var statusText: String {
-        if model.isDemo { return "模拟数据 · \(model.state.summary?.freshness ?? "")" }
+        if model.isDemo {
+            return ["模拟数据", model.state.summary?.freshness].compactMap { $0 }.joined(separator: " · ")
+        }
         if model.isBusy { return "正在读取…" }
         return model.state.summary?.freshness ?? ""
     }
@@ -98,7 +106,7 @@ struct HomeView: View {
         VStack(spacing: 8) {
             if model.state.hasAccount {
                 Button {
-                    if model.state.loginState == .needsPassword {
+                    if model.state.needsLoginPage {
                         sheet = .login
                     } else {
                         Task { await model.refresh() }

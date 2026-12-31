@@ -1,15 +1,10 @@
 import Foundation
 
 /// 登录要用的三样东西。只存在钥匙串里。
-/// 故意让打印出来的内容是空的，免得不小心写进日志。
-struct Credentials: Codable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+struct Credentials: Codable, Equatable, Sendable, Secret {
     var email: String
     var password: String
     var phone: String
-
-    var description: String { "Credentials(已隐藏)" }
-    var debugDescription: String { description }
-    var customMirror: Mirror { Mirror(self, children: [:]) }
 
     enum InputProblem: Equatable {
         case email, password, phone
@@ -60,8 +55,11 @@ struct Credentials: Codable, Equatable, CustomStringConvertible, CustomDebugStri
 protocol CredentialVault: Sendable {
     func loadCredentials() throws -> Credentials?
     func saveCredentials(_ credentials: Credentials) throws
-    func loadToken() throws -> String?
-    func saveToken(_ token: String?) throws
+    func loadSession() throws -> LoginSession?
+    func saveSession(_ session: LoginSession?) throws
+    /// 这个 App 自己随机生成的编号，和手机、账号都没有关系。
+    /// 官网也会给每个浏览器生成一个，用来认出「上次验证过的设备」。
+    func deviceID() throws -> String
     func clear() throws
 }
 

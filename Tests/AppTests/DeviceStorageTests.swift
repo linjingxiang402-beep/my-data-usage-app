@@ -20,13 +20,19 @@ struct DeviceStorageTests {
         try vault.saveCredentials(changed)
         #expect(try vault.loadCredentials() == changed)
 
-        try vault.saveToken("abc")
-        #expect(try vault.loadToken() == "abc")
-        try vault.saveToken(nil)
-        #expect(try vault.loadToken() == nil)
+        let session = LoginSession(access: "abc", refresh: "def")
+        try vault.saveSession(session)
+        #expect(try vault.loadSession() == session)
+        try vault.saveSession(nil)
+        #expect(try vault.loadSession() == nil)
+
+        let device = try vault.deviceID()
+        #expect(try vault.deviceID() == device)
 
         try vault.clear()
         #expect(try vault.loadCredentials() == nil)
+        #expect(try vault.deviceID() != device)
+        try vault.clear()
         // 本来就没有时再删一次也不能报错。
         try vault.clear()
     }

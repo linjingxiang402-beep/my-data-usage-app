@@ -30,6 +30,9 @@ struct DiagnosticsContent: View {
                 Section {
                     row(report.isSuccess ? "最后完成的步骤" : "失败的步骤", report.step.title)
                     row("状态码", report.statusText)
+                    if let code = report.serverCode {
+                        row("Pepephone 的错误编号", String(code))
+                    }
                 }
                 if !report.missingFields.isEmpty {
                     fields("找不到的字段", report.missingFields)

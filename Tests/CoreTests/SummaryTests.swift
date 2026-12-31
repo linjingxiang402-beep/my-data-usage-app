@@ -178,6 +178,11 @@ private func history(_ readings: [(Double, Date)]) -> UsageHistory {
     @Test func 出问题时说清楚下一步做什么() throws {
         let rejected = FetchReport(step: .login, cause: .badStatus, statusCode: 401)
         #expect(try #require(state(rejected, .needsPassword).warning).contains("重新输入密码"))
+        let code = state(FetchReport(step: .login, cause: .codeRequired), .needsCode)
+        #expect(try #require(code.warning).contains("验证码"))
+        #expect(code.needsLoginPage)
+        // 流量还读得到时，「刷新」照常能用。
+        #expect(!state(FetchReport(step: .consumption, cause: .ok), .needsCode).needsLoginPage)
         let timeout = FetchReport(step: .login, cause: .noResponse)
         #expect(try #require(state(timeout, .needsTap).warning).contains("点「刷新」"))
         let blocked = try #require(state(FetchReport(step: .login, cause: .blocked, statusCode: 403), .needsTap).warning)

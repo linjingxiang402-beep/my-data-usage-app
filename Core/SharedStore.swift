@@ -23,6 +23,8 @@ struct LoginGuard: Codable, Equatable, Sendable {
         case needsTap
         /// 服务器拒绝了账号密码。要用户重新输入密码才再试。
         case needsPassword
+        /// 服务器要验证码。要用户自己登录并填验证码。
+        case needsCode
     }
 
     var state: State = .open

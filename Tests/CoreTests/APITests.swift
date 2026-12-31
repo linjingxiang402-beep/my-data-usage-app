@@ -12,13 +12,137 @@ private func failure(_ body: () async throws -> Void) async -> FetchReport? {
 @Suite struct APITests {
     @Test func 登录请求的地址和内容正确() async throws {
         let server = FakeServer([loginOK])
-        let token = try await PepephoneAPI(transport: server).logIn(someone)
-        #expect(token == "aaa.bbb.ccc")
+        let reply = try await PepephoneAPI(transport: server, deviceID: "device").logIn(someone)
+        #expect(reply == .success(LoginSession(access: "aaa.bbb.ccc", refresh: "long.one")))
         let request = try #require(server.requests.first)
         #expect(request.url?.absoluteString == "https://services.pepephone.com/v1/auth")
         #expect(request.httpMethod == "POST")
-        let body = try JSONDecoder().decode([String: String].self, from: #require(request.httpBody))
-        #expect(body == ["email": someone.email, "password": someone.password, "source": "ECARE_WEB"])
+        #expect(request.value(forHTTPHeaderField: "X-Device-Id") == "device")
+        #expect(request.value(forHTTPHeaderField: "X-2FA-Code") == nil)
+        #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+        let body = try JSONValue.parse(#require(request.httpBody))
+        #expect(body == .object(["email": .string(someone.email), "password": .string(someone.password),
+                                 "source": .string("ECARE_WEB"), "keepSession": .bool(true)]))
+    }
+
+    @Test func 旧的jwt字段也认() async throws {
+        let api = PepephoneAPI(transport: FakeServer([.reply(200, #"{"jwt":"aaa.bbb.ccc"}"#)]))
+        #expect(try await api.logIn(someone) == .success(LoginSession(access: "aaa.bbb.ccc", refresh: nil)))
+    }
+
+    @Test func 收验证码的地址和内容正确() async throws {
+        let server = FakeServer([
+            codeNeeded,
+            .reply(200, #"""
+            {"notifiers":[{"type":"email","to":"t***@example.com","id":"default"},{"type":"sms","to":"6*****000","id":"default"},
+                          {"type":"sms","to":"","id":12},{"type":"fax","id":"x"}]}
+            """#),
+            .reply(200, #"{"nextIn":60,"codeTtl":300}"#),
+            loginOK,
+        ])
+        let api = PepephoneAPI(transport: server)
+        guard case .codeNeeded(let challenge) = try await api.logIn(someone) else { Issue.record("应该要验证码"); return }
+        let destinations = try await api.codeDestinations(challenge)
+        #expect(destinations.map(\.title) == ["邮箱", "短信（尾号 000）", "短信"])
+        #expect(try await api.sendCode(challenge, to: destinations[1]) == 60)
+        _ = try await api.logIn(someone, answer: CodeAnswer("123456", for: challenge))
+
+        #expect(server.paths == ["/v1/auth", "/v1/otp/v2/notifiers/login", "/v1/otp/sms/login/default", "/v1/auth"])
+        for request in server.requests[1...2] {
+            #expect(request.httpMethod == "GET")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer temporary")
+        }
+        let last = server.requests[3]
+        #expect(last.value(forHTTPHeaderField: "X-2FA-Code") == "123456")
+        #expect(last.value(forHTTPHeaderField: "X-2FA-Scope") == "login")
+        #expect(last.httpBody.flatMap(JSONValue.parse) == server.requests[0].httpBody.flatMap(JSONValue.parse))
+    }
+
+    @Test func 服务器给的编号不能改变请求地址() async throws {
+        let server = FakeServer([.reply(200, "{}")])
+        let challenge = CodeChallenge(token: "t", scope: "a/b?c")
+        _ = try await PepephoneAPI(transport: server)
+            .sendCode(challenge, to: CodeDestination(kind: .sms, reference: "../x#y"))
+        #expect(server.requests.first?.url?.absoluteString
+            == "https://services.pepephone.com/v1/otp/sms/a%2Fb%3Fc/%2E%2E%2Fx%23y")
+    }
+
+    @Test func 发验证码失败要说清楚() async {
+        let cases: [(FakeServer.Answer, FetchReport.Cause)] = [
+            (.reply(429, #"{"error":{"code":10110}}"#), .codeTooOften),
+            (.reply(400, #"{"error":{"code":10112}}"#), .codeUnavailable),
+            (.reply(500, "{}"), .badStatus),
+            (.fail(.unknownOutcome(code: -1001)), .noResponse),
+        ]
+        for (answer, cause) in cases {
+            let api = PepephoneAPI(transport: FakeServer([answer]))
+            let report = await failure {
+                _ = try await api.sendCode(CodeChallenge(token: "t", scope: "login"), to: CodeDestination(kind: .sms, reference: "a"))
+            }
+            #expect(report?.step == .code)
+            #expect(report?.cause == cause)
+        }
+        for body in ["{}", #"{"notifiers":[]}"#, #"{"notifiers":{}}"#] {
+            let api = PepephoneAPI(transport: FakeServer([.reply(200, body)]))
+            let report = await failure { _ = try await api.codeDestinations(CodeChallenge(token: "t", scope: "login")) }
+            #expect(report?.cause == .unexpectedFields)
+        }
+    }
+
+    @Test func 续期的地址正确_没给新的长期凭证就留着旧的() async throws {
+        let server = FakeServer([renewOK, .reply(200, #"{"accessToken":"b"}"#)])
+        let api = PepephoneAPI(transport: server)
+        let old = LoginSession(access: "a", refresh: "long")
+        #expect(try await api.renew(old) == LoginSession(access: "new.access", refresh: "new.long"))
+        #expect(try await api.renew(old) == LoginSession(access: "b", refresh: "long"))
+        let request = try #require(server.requests.first)
+        #expect(request.url?.absoluteString == "https://services.pepephone.com/v1/auth/refresh")
+        #expect(request.httpMethod == "POST")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer long")
+        #expect(request.httpBody == Data("{}".utf8))
+    }
+
+    @Test func 能看出凭证什么时候过期() {
+        let now = at(1, 14)
+        func token(_ seconds: Double) -> LoginSession {
+            LoginSession(access: jwt(expiringAt: now.addingTimeInterval(seconds)), refresh: nil)
+        }
+        #expect(token(30).isExpiring(at: now))
+        #expect(token(-30).isExpiring(at: now))
+        #expect(!token(600).isExpiring(at: now))
+        for unknown in ["", "abc", "a.b.c", "a.e30.c"] {
+            #expect(!LoginSession(access: unknown, refresh: nil).isExpiring(at: now))
+        }
+    }
+
+    @Test func 验证码只收6位数字() {
+        let challenge = CodeChallenge(token: "t", scope: "login")
+        #expect(CodeAnswer("012345", for: challenge) != nil)
+        for bad in ["", "12345", "1234567", "12345a", "１２３４５６", "12 456"] {
+            #expect(CodeAnswer(bad, for: challenge) == nil, "\(bad)")
+        }
+    }
+
+    @Test func 优先用官网现在的流量字段() throws {
+        // 数字来自开源项目 ha-pepephone 的示例回应：两种算法结果一样。
+        let shared = #""data":{"national":{"total":4293,"consumed":1588.89},"rlah":{"total":4293,"consumed":10}}"#
+        let older = #""dataFlat":4096,"dataConsumeAll":1588.89,"dataConsumeRoamingRlah":10,"bundles":[{"data":197}]"#
+        for body in ["{\(shared)}", "{\(older)}", "{\(shared),\(older)}"] {
+            let (reading, _) = try PepephoneAPI.readConsumption(JSONValue.parse(Data(body.utf8))!, now: at(1, 14))
+            #expect(reading.totalMB == 4293)
+            #expect(reading.usedMB == 1598.89)
+        }
+        // 新字段不完整时退回旧字段；都不完整才报错，并且两边缺什么都写出来。
+        let partial = #"{"data":{"national":{"total":1}},\#(older)}"#
+        #expect(try PepephoneAPI.readConsumption(JSONValue.parse(Data(partial.utf8))!, now: at(1, 14)).0.totalMB == 4293)
+        let broken = JSONValue.parse(Data(#"{"data":{"national":{"total":1,"consumed":2}},"dataFlat":-1}"#.utf8))!
+        do {
+            _ = try PepephoneAPI.readConsumption(broken, now: at(1, 14))
+            Issue.record("应该报错")
+        } catch let error as FetchFailure {
+            #expect(error.report.missingFields == ["data.rlah.consumed", "dataConsumeAll", "dataConsumeRoamingRlah"])
+            #expect(error.report.malformedFields == ["dataFlat"])
+        }
     }
 
     @Test func 查流量请求带上token() async throws {
@@ -68,11 +192,11 @@ private func failure(_ body: () async throws -> Void) async -> FetchReport? {
         }
     }
 
-    @Test func 登录回应里没有jwt() async {
+    @Test func 登录回应里没有凭证() async {
         let api = PepephoneAPI(transport: FakeServer([.reply(200, #"{"otpRequired":true,"channel":"SMS"}"#)]))
         let report = await failure { _ = try await api.logIn(someone) }
         #expect(report == FetchReport(step: .login, cause: .unexpectedFields, statusCode: 200,
-                                      missingFields: ["jwt"], receivedFields: ["channel", "otpRequired"]))
+                                      missingFields: ["accessToken"], receivedFields: ["channel", "otpRequired"]))
     }
 
     @Test func 各种失败都能分清() async {
@@ -140,7 +264,7 @@ private func failure(_ body: () async throws -> Void) async -> FetchReport? {
             let vault = MemoryVault(someone, token: "secret-token")
             let store = temporaryStore()
             let service = RefreshService(vault: vault, store: store,
-                                         api: PepephoneAPI(transport: FakeServer([.reply(status, body), .reply(status, body)])))
+                                         api: PepephoneAPI(transport: FakeServer(Array(repeating: .reply(status, body), count: 3))))
             _ = await service.refresh(.manual)
             let report = try #require(try store.loadStatus().report)
             #expect(report.receivedFields.contains("error.detail"))
@@ -154,11 +278,24 @@ private func failure(_ body: () async throws -> Void) async -> FetchReport? {
         }
     }
 
-    @Test func 打印账号时不显示内容() {
-        var dumped = ""
-        dump(someone, to: &dumped)
-        for text in ["\(someone)", String(reflecting: someone), dumped] {
-            #expect(!text.contains("example") && !text.contains("password") && !text.contains("600"))
+    @Test func 打印账号和凭证时不显示内容() {
+        let challenge = CodeChallenge(token: "hidden-token", scope: "hidden-scope")
+        let secrets: [Any] = [someone, LoginSession(access: "hidden-a", refresh: "hidden-b"), challenge,
+                              CodeAnswer("123456", for: challenge)!]
+        for secret in secrets {
+            var dumped = ""
+            dump(secret, to: &dumped)
+            for text in ["\(secret)", String(reflecting: secret), dumped] {
+                for word in ["example", "password", "600", "hidden", "123456"] { #expect(!text.contains(word)) }
+            }
+        }
+    }
+
+    @Test func 服务器错误编号放不下手机号() async {
+        for (body, code) in [(#"{"error":{"code":20004}}"#, 20004), (#"{"error":{"code":600000000}}"#, nil),
+                             (#"{"error":{"code":"600000000"}}"#, nil), (#"{"error":"x"}"#, nil)] as [(String, Int?)] {
+            let api = PepephoneAPI(transport: FakeServer([.reply(400, body)]))
+            #expect(await failure { _ = try await api.logIn(someone) }?.serverCode == code)
         }
     }
 
