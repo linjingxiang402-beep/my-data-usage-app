@@ -1,0 +1,129 @@
+name: 检查并打包
+
+# 只在手动点「Run workflow」时运行，不会自动消耗免费额度。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: 测试、截图、打包
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      PICTURES: ${{ github.workspace }}/pictures
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: 检查仓库里有没有个人信息
+        env:
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+        run: python3 tools/privacy_check.py source
+
+      - name: 测试计算和联网逻辑
+        run: swift test
+
+      - name: 准备模拟器
+        run: |
+          mkdir -p "$PICTURES"
+          id=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          phones = [(d["name"], d["udid"]) for runtime, devices in json.load(sys.stdin)["devices"].items()
+                    if "iOS-26" in runtime or "iOS-27" in runtime
+                    for d in devices if d["name"].startswith("iPhone")]
+          # 这两款的屏幕尺寸和 iPhone 16 Pro Max 一样。
+          for name in ("iPhone 16 Pro Max", "iPhone 17 Pro Max"):
+              phones.sort(key=lambda p: p[0] != name)
+              if phones and phones[0][0] == name:
+                  break
+          if not phones:
+              sys.exit("没有找到 iPhone 模拟器")
+          print(phones[0][0], file=sys.stderr)
+          print(phones[0][1])')
+          echo "SIMULATOR=$id" >> "$GITHUB_ENV"
+          xcrun simctl boot "$id"
+          xcrun simctl bootstatus "$id"
+
+      - name: 编译并测试 App 和小组件
+        env:
+          TEST_RUNNER_PICTURE_DIR: ${{ github.workspace }}/pictures
+        run: |
+          xcodebuild test -quiet \
+            -project MyDataUsage.xcodeproj -scheme MyDataUsage \
+            -destination "id=$SIMULATOR" -derivedDataPath build \
+            -parallel-testing-enabled NO
+
+      - name: 用模拟数据截图
+        run: |
+          app=build/Build/Products/Debug-iphonesimulator/MyDataUsage.app
+          bundle=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
+          xcrun simctl install "$SIMULATOR" "$app"
+          shot() {
+            name=$1; look=$2; shift 2
+            xcrun simctl ui "$SIMULATOR" appearance "$look"
+            xcrun simctl launch --terminate-running-process "$SIMULATOR" "$bundle" \
+              -AppleLanguages "(zh-Hans)" "$@"
+            sleep 4
+            xcrun simctl io "$SIMULATOR" screenshot "$PICTURES/$name.png"
+          }
+          shot App-浅色 light -demo normal
+          shot App-深色 dark -demo normal
+          shot App-快用完 light -demo low
+          shot App-读取失败 light -demo failed
+          shot App-没登录 light -demo empty
+          shot 登录页 light -demo empty -sheet login
+          shot 查看出错原因 light -demo failed -sheet diagnostics
+
+      - name: 编译正式版（不签名）
+        run: |
+          xcodebuild build -quiet \
+            -project MyDataUsage.xcodeproj -scheme MyDataUsage -configuration Release \
+            -destination "generic/platform=iOS" -derivedDataPath build \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" CODE_SIGNING_ALLOWED=NO
+
+      - name: 做成安装包
+        run: |
+          app=build/Build/Products/Release-iphoneos/MyDataUsage.app
+          widget="$app/PlugIns/DataUsageWidget.appex"
+          app_id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
+          widget_id=$(plutil -extract CFBundleIdentifier raw "$widget/Info.plist")
+          if [ "$widget_id" != "$app_id.widget" ]; then
+            echo "::error::小组件的编号和 App 对不上：$app_id / $widget_id"; exit 1
+          fi
+          # 正式版里绝不能有模拟数据。
+          for binary in "$app/MyDataUsage" "$widget/DataUsageWidget"; do
+            if [ "$(strings - "$binary" | grep -c DemoScenario || true)" != 0 ]; then
+              echo "::error::正式版里混进了模拟数据：$binary"; exit 1
+            fi
+          done
+          mkdir -p package/Payload
+          ditto "$app" package/Payload/MyDataUsage.app
+          (cd package && zip -qry MyDataUsage.ipa Payload)
+
+      - name: 检查安装包和截图里有没有个人信息
+        run: python3 tools/privacy_check.py output package/Payload pictures
+
+      - name: 保存安装包
+        uses: actions/upload-artifact@v6
+        with:
+          name: 安装包
+          path: package/MyDataUsage.ipa
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: 保存截图
+        uses: actions/upload-artifact@v6
+        with:
+          name: 截图
+          path: pictures
+          retention-days: 7
+          if-no-files-found: ignore

@@ -1,0 +1,7 @@
+// App 的身份信息。App 和小组件都从这里取，改一处就够。
+APP_ID = app.mydatausage.m4k7
+APP_GROUP_ID = group.$(APP_ID)
+KEYCHAIN_GROUP = $(APP_ID).shared
+
+MARKETING_VERSION = 1.0
+CURRENT_PROJECT_VERSION = 1

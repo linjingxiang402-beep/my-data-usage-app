@@ -1,0 +1,40 @@
+import SwiftUI
+import Testing
+import UIKit
+@testable import MyDataUsage
+
+/// 把小组件画成图片，尺寸和 iPhone 16 Pro Max 桌面上的一样。
+@MainActor
+struct WidgetPictureTests {
+    private static let small = CGSize(width: 170, height: 170)
+    private static let medium = CGSize(width: 364, height: 170)
+
+    @Test(arguments: [DemoScenario.normal, .low, .stale], [ColorScheme.light, .dark])
+    func 画出小组件(_ demo: DemoScenario, _ scheme: ColorScheme) throws {
+        let state = SavedState(hasAccount: true, usage: demo.usage, status: demo.status, loginState: .open, now: demo.now)
+        let summary = try #require(state.summary)
+        let name = "\(demo.rawValue)-\(scheme == .dark ? "深色" : "浅色")"
+        try save(SmallUsageView(summary: summary), Self.small, scheme, "小组件-小号-\(name)")
+        try save(MediumUsageView(summary: summary), Self.medium, scheme, "小组件-中号-\(name)")
+    }
+
+    @Test func 画出没登录的小组件() throws {
+        let state = SavedState(hasAccount: false, usage: UsageData(), status: FetchStatus(), loginState: .open, now: Date())
+        try save(WidgetMessageView(message: state.widgetMessage), Self.small, .light, "小组件-小号-没登录")
+    }
+
+    private func save(_ view: some View, _ size: CGSize, _ scheme: ColorScheme, _ name: String) throws {
+        let renderer = ImageRenderer(content: view
+            .padding(16)
+            .frame(width: size.width, height: size.height)
+            .background(Color(uiColor: .secondarySystemGroupedBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 26))
+            .environment(\.colorScheme, scheme))
+        renderer.scale = 3
+        let image = try #require(renderer.uiImage)
+        #expect(image.size == size)
+        // 只有 GitHub 上的检查流程会设这个文件夹。
+        guard let folder = ProcessInfo.processInfo.environment["PICTURE_DIR"] else { return }
+        try #require(image.pngData()).write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
+    }
+}

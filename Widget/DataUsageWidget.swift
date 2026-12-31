@@ -1,0 +1,95 @@
+import SwiftUI
+import WidgetKit
+
+@main
+struct DataUsageWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        DataUsageWidget()
+    }
+}
+
+struct DataUsageWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "DataUsageWidget", provider: UsageProvider()) { entry in
+            UsageWidgetView(entry: entry)
+                .containerBackground(for: .widget) {
+                    Color(uiColor: .secondarySystemGroupedBackground)
+                }
+        }
+        .configurationDisplayName("我的流量")
+        .description("看本月还剩多少流量。")
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+struct UsageEntry: TimelineEntry {
+    enum Content {
+        case loading
+        case usage(UsageSummary)
+        case message(String)
+    }
+
+    let date: Date
+    let content: Content
+
+    init(date: Date, content: Content) {
+        self.date = date
+        self.content = content
+    }
+
+    init(date: Date, state: SavedState) {
+        self.date = date
+        content = state.summary.map(Content.usage) ?? .message(state.widgetMessage)
+    }
+}
+
+struct UsageProvider: TimelineProvider {
+    /// 系统大约按这个间隔刷新，具体时间由 iOS 决定。
+    private static let interval: TimeInterval = 30 * 60
+
+    func placeholder(in context: Context) -> UsageEntry {
+        UsageEntry(date: Date(), content: .loading)
+    }
+
+    /// 添加小组件时的预览：只用手机里已有的数据，不联网，也不编数字。
+    func getSnapshot(in context: Context, completion: @escaping (UsageEntry) -> Void) {
+        let now = Date()
+        completion(UsageEntry(date: now, state: AppEnvironment.loadState(AppEnvironment.makeService(), now: now)))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<UsageEntry>) -> Void) {
+        Task {
+            let service = AppEnvironment.makeService()
+            _ = await RefreshCoordinator.shared.refreshAutomatically(service)
+
+            // 多准备一份零点以后的画面，就算系统晚点才刷新，天数和「今天」也不会错。
+            let now = Date()
+            let midnight = service.calendar.startOfNextDay(after: now)
+            let entries = [now, midnight].map { date in
+                UsageEntry(date: date, state: AppEnvironment.loadState(service, now: date))
+            }
+            completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(Self.interval))))
+        }
+    }
+}
+
+struct UsageWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: UsageEntry
+
+    var body: some View {
+        switch entry.content {
+        case .usage(let summary):
+            if family == .systemSmall {
+                SmallUsageView(summary: summary)
+            } else {
+                MediumUsageView(summary: summary)
+            }
+        case .message(let message):
+            WidgetMessageView(message: message)
+        case .loading:
+            WidgetMessageView(message: "正在读取流量")
+                .redacted(reason: .placeholder)
+        }
+    }
+}
