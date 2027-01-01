@@ -93,6 +93,10 @@ final class HomeModel {
     @discardableResult
     func updateWeather(asks: Bool) async -> Bool {
         showSky()
+        #if DEBUG
+        // 自动测试时不弹询问框，不然会一直挡着后面的截图。
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return true }
+        #endif
         guard let weatherService, !isLocating else { return true }
         let wasOn = (try? weatherService.store.loadSky())?.isOn
         guard wasOn ?? asks else { return true }

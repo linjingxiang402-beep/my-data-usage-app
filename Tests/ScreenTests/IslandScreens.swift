@@ -9,11 +9,12 @@ final class IslandScreens: XCTestCase {
                                "-AppleLanguages", "(zh-Hans)"]
         app.launch()
         sleep(4)
+        let desktop = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCTAssertFalse(desktop.alerts.firstMatch.exists, "有询问框挡着")
         XCUIDevice.shared.press(.home)
         sleep(3)
         try save("灵动岛-桌面")
 
-        let desktop = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         desktop.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.035)).press(forDuration: 1.5)
         sleep(2)
         try save("灵动岛-展开")

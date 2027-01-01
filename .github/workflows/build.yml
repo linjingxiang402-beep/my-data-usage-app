@@ -91,6 +91,10 @@ jobs:
             sleep 4
             xcrun simctl io "$SIMULATOR" screenshot "$PICTURES/$name.png"
           }
+          # 第一次打开比较慢，先打开一次，不留图。
+          shot 预热 light -demo normal -style sea
+          sleep 8
+          rm "$PICTURES/预热.png"
           shot 深海-白天 light -demo normal -style sea
           shot 深海-晚上 light -demo normal -style sea -hour 23
           shot 深海-早上 light -demo normal -style sea -hour 9

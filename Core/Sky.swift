@@ -186,8 +186,8 @@ struct SeaSky: Equatable, Sendable {
         }
     }
 
-    /// 天空是不是暗的。暗的时候上面的字用白色。
-    var isDark: Bool { night > 0.35 || rain > 0.6 }
+    /// 天空是不是暗的。暗的时候上面的字用白色。这几个数是量过画面亮度定的。
+    var isDark: Bool { night > 0.35 || rain + 0.4 * dusk > 0.8 }
 
     /// 小组件用哪张事先算好的图。
     var pictureName: String {

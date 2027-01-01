@@ -119,8 +119,8 @@ struct SeaWidgetView: View {
         .padding(14)
     }
 
-    /// 晚上和下雨的图，天都是暗的。
-    private var isDark: Bool { sky.pictureName.contains("Night") || sky.pictureName.contains("Rain") }
+    /// 只有晚上的图，天是暗的。
+    private var isDark: Bool { sky.pictureName.contains("Night") }
     private var skyInk: Color { isDark ? .white : Color(hex: 0x0B2A55) }
 
     private func small(_ text: String) -> some View {

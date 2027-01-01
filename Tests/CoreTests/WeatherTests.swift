@@ -84,6 +84,7 @@ private func answer(_ code: Int, temperature: Double = 12.4) -> FakeServer.Answe
         #expect(sky(weather(65)).rain > sky(weather(61)).rain)
         #expect(sky(weather(75)).snow == 1 && sky(weather(75)).rain == 0)
         #expect(sky(weather(45)).fog == 1)
+        #expect(!sky(weather(63)).isDark)
         #expect(sky(weather(95)).storm == 1 && sky(weather(95)).rain > 0.9 && sky(weather(95)).isDark)
         #expect(sky(weather(3)).cloud >= 0.85 && sky(weather(3)).pictureName == "SeaDayCloudy")
         #expect(sky(weather(2, cloud: 50)).cloud < 0.7)
