@@ -19,8 +19,16 @@ struct WidgetPictureTests {
         try save(SmallUsageView(summary: summary), Self.small, scheme, "小组件-小号-\(name)")
         try save(MediumUsageView(summary: summary), Self.medium, scheme, "小组件-中号-\(name)")
         for (size, isWide, title) in [(Self.small, false, "小号"), (Self.medium, true, "中号")] {
-            try save(ZStack { WaterBackground(summary: summary); WaterLevelView(summary: summary, isWide: isWide) },
-                     size, scheme, "水位-\(title)-\(name)", padding: 0)
+            try save(SeaWidgetView(summary: summary, isWide: isWide).background { SeaWidgetBackground(summary: summary) },
+                     size, scheme, "深海-\(title)-\(name)", padding: 0)
+            try save(TilesWidgetView(summary: summary, isWide: isWide)
+                .background { if !isWide { Rectangle().fill(TilesWidgetView.fill(summary)) } },
+                     size, scheme, "方块-\(title)-\(name)", padding: 0)
+            // 圆环一直是黑底，浅色深色都一样。
+            if scheme == .dark {
+                try save(RingsWidgetView(summary: summary, isWide: isWide).background(Color(hex: 0x05070D)),
+                         size, scheme, "圆环-\(title)-\(demo.rawValue)", padding: 0)
+            }
         }
     }
 

@@ -1,0 +1,198 @@
+import CoreMotion
+import MetalKit
+import SwiftUI
+
+/// 交给显卡的参数，顺序和 Sea.metal 里的一样。
+private struct SeaInput {
+    var size = SIMD2<Float>(0, 0)
+    var scale: Float = 1
+    var time: Float = 0
+    var surface: Float = 0
+    var tilt: Float = 0
+    var night: Float = 0
+    var low: Float = 0
+}
+
+/// 手机往哪边歪。画水的时候才读，不画就关掉省电。
+@MainActor
+private final class Tilt {
+    static let shared = Tilt()
+    private let motion = CMMotionManager()
+    private var latest = 0.0
+
+    /// 水面应该转到的角度。
+    var angle: Double {
+        #if DEBUG
+        let fixed = UserDefaults.standard.double(forKey: "tilt") * .pi / 180
+        if fixed != 0 { return WaterSurface.levelAngle(gravityX: sin(fixed), gravityY: -cos(fixed)) }
+        #endif
+        if motion.isDeviceMotionAvailable, !motion.isDeviceMotionActive {
+            motion.deviceMotionUpdateInterval = 1 / 100
+            motion.startDeviceMotionUpdates()
+        }
+        // 感应器刚打开时还没有数据，先用上一次的。
+        if let now = motion.deviceMotion {
+            // 猛地往右一推，水会涌到左边。
+            latest = WaterSurface.levelAngle(gravityX: now.gravity.x - now.userAcceleration.x * 0.6, gravityY: now.gravity.y)
+        }
+        return latest
+    }
+
+    func stop() { motion.stopDeviceMotionUpdates() }
+}
+
+/// 一片海：记着水面现在的样子，并负责每一帧怎么画。
+@MainActor
+final class Sea: NSObject, MTKViewDelegate {
+    /// 页面往下滚了多少。水面跟着往上走，像潜进水里。
+    var scroll: CGFloat = 0 {
+        didSet {
+            guard scroll != oldValue else { return }
+            lastTouched = CACurrentMediaTime()
+            // 海停着的时候也要跟着页面走。
+            if !isMoving { view?.draw() }
+        }
+    }
+
+    fileprivate static let device = MTLCreateSystemDefaultDevice()
+    private static let queue = device?.makeCommandQueue()
+    private static let pipeline = makePipeline()
+    fileprivate weak var view: MTKView?
+
+    private var water = WaterSurface()
+    private var target: CGFloat = 0
+    /// 水面现在的高度。第一次画之前是 nil。
+    private var surface: CGFloat?
+    private var nightTarget: Float = 0
+    private var night: Float?
+    private var isLow = false
+    private var isMoving = false
+    private var lastFrame: CFTimeInterval?
+    private var lastTouched = CACurrentMediaTime()
+
+    /// 点一下水面，溅起水花。place 是 0...1。
+    func splash(at place: Double) {
+        water.splash(at: place)
+        lastTouched = CACurrentMediaTime()
+    }
+
+    fileprivate func update(surface: CGFloat, isNight: Bool, isLow: Bool, isMoving: Bool) {
+        target = surface
+        nightTarget = isNight ? 1 : 0
+        self.isLow = isLow
+        if !isMoving {
+            lastFrame = nil
+            Tilt.shared.stop()
+        }
+        self.isMoving = isMoving
+    }
+
+    private static func makePipeline() -> MTLRenderPipelineState? {
+        guard let device, let library = device.makeDefaultLibrary() else { return nil }
+        let description = MTLRenderPipelineDescriptor()
+        description.vertexFunction = library.makeFunction(name: "seaVertex")
+        description.fragmentFunction = library.makeFunction(name: "seaFragment")
+        description.colorAttachments[0].pixelFormat = .bgra8Unorm
+        return try? device.makeRenderPipelineState(descriptor: description)
+    }
+
+    /// 从上一帧走到这一帧。
+    private func advance(height: CGFloat) {
+        guard isMoving else {
+            // 不动的时候直接画最后的样子。
+            surface = target
+            night = nightTarget
+            #if DEBUG
+            if water.time == 0 {
+                for _ in 0..<600 { water.step(1 / 60, toward: Tilt.shared.angle) }
+            }
+            #endif
+            return
+        }
+        let now = CACurrentMediaTime()
+        let seconds = min(0.1, now - (lastFrame ?? now))
+        lastFrame = now
+        // 刚打开时水从屏幕底下涨上来。
+        let level = surface ?? height + 60
+        surface = level + (target - level) * (1 - exp(-3.4 * seconds))
+        let dark = night ?? nightTarget
+        night = dark + (nightTarget - dark) * Float(1 - exp(-5 * seconds))
+        water.step(seconds, toward: Tilt.shared.angle)
+    }
+
+    /// 水面平静、也没人碰的时候，60 帧和 120 帧看不出区别，少画一半省电。
+    private var isCalm: Bool {
+        abs(water.spin) < 0.03 && abs((surface ?? 0) - target) < 1 && CACurrentMediaTime() - lastTouched > 2
+    }
+
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+
+    func draw(in view: MTKView) {
+        let size = view.bounds.size
+        // App 在后台时，系统不允许用显卡。
+        guard size.width > 0, size.height > 0, UIApplication.shared.applicationState != .background else { return }
+        advance(height: size.height)
+        let speed = isCalm ? 60 : 120
+        if view.preferredFramesPerSecond != speed { view.preferredFramesPerSecond = speed }
+
+        guard let pipeline = Self.pipeline, let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
+              let buffer = Self.queue?.makeCommandBuffer(),
+              let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+        var input = SeaInput(size: SIMD2(Float(size.width), Float(size.height)),
+                             scale: Float(view.drawableSize.width / size.width),
+                             time: Float(water.time),
+                             surface: Float((surface ?? target) - scroll),
+                             tilt: Float(water.angle),
+                             night: night ?? nightTarget,
+                             low: isLow ? 1 : 0)
+        let heights = water.heights(width: Double(size.width))
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setFragmentBytes(&input, length: MemoryLayout<SeaInput>.stride, index: 0)
+        encoder.setFragmentBytes(heights, length: MemoryLayout<Float>.stride * heights.count, index: 1)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+        buffer.present(drawable)
+        buffer.commit()
+    }
+}
+
+final class SeaMetalView: MTKView {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // 水是柔和的，用两倍精度就够清楚，比三倍省一半多的电。
+        drawableSize = CGSize(width: bounds.width * 2, height: bounds.height * 2)
+        if isPaused { draw() }
+    }
+}
+
+struct SeaView: UIViewRepresentable {
+    let sea: Sea
+    /// 水面离屏幕顶上多远。负数表示整个屏幕都在水下。
+    let surface: CGFloat
+    var isNight = false
+    var isLow = false
+    let isMoving: Bool
+
+    func makeUIView(context: Context) -> SeaMetalView {
+        let view = SeaMetalView(frame: .zero, device: Sea.device)
+        view.colorPixelFormat = .bgra8Unorm
+        view.autoResizeDrawable = false
+        view.isUserInteractionEnabled = false
+        view.preferredFramesPerSecond = 120
+        view.delegate = sea
+        sea.view = view
+        return view
+    }
+
+    func updateUIView(_ view: SeaMetalView, context: Context) {
+        sea.update(surface: surface, isNight: isNight, isLow: isLow, isMoving: isMoving)
+        view.isPaused = !isMoving
+        if !isMoving { view.draw() }
+    }
+
+    static func dismantleUIView(_ view: SeaMetalView, coordinator: ()) {
+        view.isPaused = true
+        view.delegate = nil
+        Tilt.shared.stop()
+    }
+}

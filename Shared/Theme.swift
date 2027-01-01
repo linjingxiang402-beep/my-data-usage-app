@@ -10,14 +10,27 @@ enum Theme {
     static let page = Color(uiColor: .systemGroupedBackground)
     static let card = Color(uiColor: .secondarySystemGroupedBackground)
     static let track = Color.primary.opacity(0.1)
+}
 
-    /// 水的颜色，上浅下深。上面那个也够深，白字能看清。
-    static func water(isLow: Bool) -> LinearGradient {
-        LinearGradient(colors: isLow
-            ? [red, Color(red: 0x9E / 255, green: 0x1B / 255, blue: 0x13 / 255)]
-            : [Color(red: 0x1F / 255, green: 0x74 / 255, blue: 0xD6 / 255),
-               Color(red: 0x15 / 255, green: 0x50 / 255, blue: 0xA3 / 255)],
-            startPoint: .top, endPoint: .bottom)
+extension Color {
+    /// 例如 0x1F7AE0。
+    init(hex: UInt32, opacity: Double = 1) {
+        self.init(red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255,
+                  blue: Double(hex & 0xFF) / 255, opacity: opacity)
+    }
+}
+
+/// 「彩色方块」每一块的颜色。都够深，白字能看清。
+enum TileColor {
+    static let blue = fill(0x2673E0, 0x1550C8)
+    static let red = fill(0xD9302B, 0x9E1B13)
+    static let orange = fill(0xCC430E, 0xB3320A)
+    static let purple = fill(0x6A45DB, 0x4A2BB0)
+    static let green = fill(0x0B7A60, 0x07614D)
+    static let pink = fill(0xB02A6B, 0x8A1C52)
+
+    private static func fill(_ top: UInt32, _ bottom: UInt32) -> LinearGradient {
+        LinearGradient(colors: [Color(hex: top), Color(hex: bottom)], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 }
 

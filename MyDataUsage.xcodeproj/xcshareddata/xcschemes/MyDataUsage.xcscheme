@@ -14,7 +14,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "9E89A4A87119D753C0E502DA"
+               BlueprintIdentifier = "CA4E765C8EE884CDFA19888D"
                BuildableName = "MyDataUsage.app"
                BlueprintName = "MyDataUsage"
                ReferencedContainer = "container:MyDataUsage.xcodeproj">
@@ -28,7 +28,7 @@
             buildForAnalyzing = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "F35F221E172783AD5EB93071"
+               BlueprintIdentifier = "A71D054DC97517267DEEF2EC"
                BuildableName = "AppTests.xctest"
                BlueprintName = "AppTests"
                ReferencedContainer = "container:MyDataUsage.xcodeproj">
@@ -46,7 +46,7 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "F35F221E172783AD5EB93071"
+               BlueprintIdentifier = "A71D054DC97517267DEEF2EC"
                BuildableName = "AppTests.xctest"
                BlueprintName = "AppTests"
                ReferencedContainer = "container:MyDataUsage.xcodeproj">

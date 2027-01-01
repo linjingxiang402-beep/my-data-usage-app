@@ -120,3 +120,13 @@ func jwt(expiringAt date: Date) -> String {
         .replacingOccurrences(of: "=", with: "")
     return "head.\(payload).tail"
 }
+
+func reading(_ usedMB: Double, _ date: Date) -> UsageReading {
+    UsageReading(totalMB: 102400, usedMB: usedMB, takenAt: date)
+}
+
+func history(_ readings: [(Double, Date)]) -> UsageHistory {
+    var history = UsageHistory()
+    for (used, date) in readings { history.record(reading(used, date), calendar: calendar) }
+    return history
+}

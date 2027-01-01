@@ -53,6 +53,12 @@ jobs:
           xcrun simctl boot "$id"
           xcrun simctl bootstatus "$id"
 
+      - name: 准备画海水用的编译工具
+        run: |
+          # 新版 Xcode 把它单独放，没有的话才下载。
+          xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+          xcrun metal --version
+
       - name: 编译并测试 App 和小组件
         env:
           TEST_RUNNER_PICTURE_DIR: ${{ github.workspace }}/pictures
@@ -71,20 +77,32 @@ jobs:
             name=$1; look=$2; shift 2
             xcrun simctl ui "$SIMULATOR" appearance "$look"
             xcrun simctl launch --terminate-running-process "$SIMULATOR" "$bundle" \
-              -AppleLanguages "(zh-Hans)" -still YES "$@"
+              -AppleLanguages "(zh-Hans)" -still "${STILL:-YES}" "$@"
             sleep 4
             xcrun simctl io "$SIMULATOR" screenshot "$PICTURES/$name.png"
           }
-          shot App-浅色 light -demo normal
-          shot App-深色 dark -demo normal
-          shot App-浅色-下半 light -demo normal -scroll bottom
-          shot App-深色-下半 dark -demo normal -scroll bottom -chart month
-          shot App-快用完 light -demo low
-          shot App-读取失败 light -demo failed
-          shot App-没登录 light -demo empty
+          shot 深海-白天 light -demo normal -style sea
+          shot 深海-晚上 dark -demo normal -style sea
+          shot 深海-手机歪着 light -demo normal -style sea -tilt 22
+          shot 深海-下半 light -demo normal -style sea -scroll bottom -chart month
+          shot 深海-快用完 light -demo low -style sea
+          shot 深海-读取失败 light -demo failed -style sea
+          shot 深海-没登录 light -demo empty -style sea
+          shot 深海-点开天数 light -demo normal -style sea -open reset
+          shot 深海-点开今天 light -demo normal -style sea -open today
+          shot 深海-点开够不够用 light -demo normal -style sea -open perDay
+          shot 方块-浅色 light -demo normal -style tiles
+          shot 方块-深色 dark -demo normal -style tiles
+          shot 方块-点开天数 light -demo normal -style tiles -open reset
+          shot 方块-点开今天 light -demo normal -style tiles -open today
+          shot 圆环 dark -demo normal -style rings
+          shot 圆环-下半 dark -demo normal -style rings -scroll bottom
+          shot 圆环-点开够不够用 dark -demo normal -style rings -open perDay
           shot 登录页 light -demo empty -sheet login
           shot 填验证码 light -demo empty -sheet code
           shot 查看出错原因 light -demo failed -sheet diagnostics
+          # 海真的动起来时也不能出错。
+          STILL=NO shot 深海-动起来 light -demo normal -style sea
           # 后面编译用不到模拟器，关掉省得抢资源。
           xcrun simctl shutdown "$SIMULATOR"
 

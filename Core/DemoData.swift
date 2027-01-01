@@ -62,6 +62,9 @@ enum DemoScenario: String, CaseIterable {
         // 12 号没有记录。
         read(13, 0, 10, usedGB: 16.84 - 900 * megabyte)
         read(13, 23, 30, usedGB: 16.84)
+        for (hour, usedGB) in [(8, 16.9), (11, 17.15), (14, 17.3), (17, 17.9), (20, 18.1)] {
+            read(14, hour, 20, usedGB: usedGB)
+        }
         read(14, 23, 10, usedGB: 18.4)
         if self == .normal || self == .failed {
             read(14, 23, 40, usedGB: 19.6)

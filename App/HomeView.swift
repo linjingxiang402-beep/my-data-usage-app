@@ -10,19 +10,37 @@ struct HomeView: View {
     }
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("style") private var style = AppStyle.sea
+    @Namespace private var space
+
     @State private var model = HomeModel()
+    @State private var sea = Sea()
+    @State private var path: [Detail] = []
+    /// 「深海」里往下滚到水面以下了，顶上的标题要换成白色。
+    @State private var isUnderWater = false
     @State private var sheet: Sheet?
     @State private var asksToClear = false
     @State private var clearFailed = false
     @State private var alertsFailed = false
 
     var body: some View {
-        NavigationStack {
-            page
-                .navigationTitle("我的流量")
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) { menu }
+        NavigationStack(path: $path) {
+            GeometryReader { screen in
+                page(top: screen.safeAreaInsets.top)
+            }
+            .background { backdrop }
+            .toolbar { toolbar }
+            .toolbarColorScheme(barScheme, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: Detail.self) { detail in
+                if let summary = model.state.summary {
+                    DetailPage(detail: detail, summary: summary, style: style, isNight: isNight,
+                               isMoving: scenePhase == .active && !isStill)
+                        .navigationTransition(.zoom(sourceID: detail, in: space))
                 }
+            }
         }
         .sheet(item: $sheet) { sheet in
             switch sheet {
@@ -50,85 +68,154 @@ struct HomeView: View {
             Text("请再试一次。还是不行的话，重启手机后再清除。")
         }
         .sensoryFeedback(.success, trigger: model.refreshCount)
+        .sensoryFeedback(.selection, trigger: style)
+        .onChange(of: model.refreshCount) { _, _ in sea.splash(at: 0.5) }
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .background { BackgroundRefresh.schedule() }
             guard phase == .active else { return }
             Task { await model.appear() }
         }
         #if DEBUG
-        .onAppear { sheet = UserDefaults.standard.string(forKey: "sheet").flatMap(Sheet.init(rawValue:)) }
+        .onAppear {
+            sheet = UserDefaults.standard.string(forKey: "sheet").flatMap(Sheet.init(rawValue:))
+            path = UserDefaults.standard.string(forKey: "open").flatMap(Detail.init(rawValue:)).map { [$0] } ?? []
+        }
         #endif
     }
 
-    private var page: some View {
+    // MARK: 页面
+
+    private func page(top: CGFloat) -> some View {
         ScrollView {
             VStack(spacing: 12) {
-                if model.isDemo {
-                    Text("模拟数据")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
+                hero(top: top)
                 if let warning = model.state.warning {
                     WarningCard(text: warning) { sheet = .diagnostics }
+                        .entrance(1)
                 }
                 if let summary = model.state.summary {
-                    usage(summary)
+                    cards(summary)
                 } else {
                     emptyCard
+                        .entrance(1)
                 }
                 if model.state.hasAccount {
                     alertCard
+                        .entrance(6)
                 }
             }
-            .padding(16)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
+            // 换风格时整页重新进场。
+            .id(style)
+            .transition(.opacity)
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
+            sea.scroll = offset
+            let isUnder = surface - offset < 84
+            if isUnder != isUnderWater { isUnderWater = isUnder }
         }
         #if DEBUG
         .defaultScrollAnchor(UserDefaults.standard.string(forKey: "scroll") == "bottom" ? .bottom : .top)
         #endif
-        .background { backdrop }
         .refreshable { await model.refresh() }
         .safeAreaInset(edge: .bottom) { mainButton }
+        .animation(.smooth(duration: 0.5), value: style)
+        .look(style.look)
+        .environment(\.colorScheme, style == .tiles ? systemScheme : .dark)
     }
 
     @ViewBuilder
-    private func usage(_ summary: UsageSummary) -> some View {
-        WaterBall(summary: summary, isMoving: scenePhase == .active && !isStill)
-            .padding(.top, 4)
-        VStack(spacing: 3) {
-            Text("已用 \(summary.used.text)")
-                .font(.headline)
-            Text(statusText(summary))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-        .padding(.top, 10)
-        .padding(.bottom, 6)
-
-        if !summary.parts.isEmpty {
-            PartsCard(summary: summary)
-        }
-        HStack(spacing: 12) {
-            Tile(icon: "arrow.down.circle.fill", color: Theme.blue, title: "今天用了", value: summary.today)
-            Tile(icon: "gauge.with.needle.fill", color: Theme.teal, title: "每天可用", value: summary.perDay)
-            Tile(icon: "calendar", color: Theme.indigo, title: "重置还有", value: "\(summary.daysUntilReset) 天")
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        if let outlook = summary.outlook {
-            OutlookCard(outlook: outlook)
-        }
-        UsageChartCard(summary: summary, span: firstSpan)
-        if summary.months.count > 1 {
-            MonthsCard(months: summary.months)
+    private func hero(top: CGFloat) -> some View {
+        switch style {
+        case .sea:
+            SeaHero(summary: model.state.summary, status: status)
+                .padding(.top, max(0, surface - top + 22))
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { place in
+                    // 左右各有 16 点的边距。
+                    sea.splash(at: Double(place.x / 408))
+                }
+                .sensoryFeedback(.impact(weight: .light), trigger: isUnderWater)
+        case .tiles:
+            if let summary = model.state.summary {
+                TilesHero(summary: summary, status: status, space: space)
+                    .padding(.top, 6)
+            }
+        case .rings:
+            RingsHero(summary: model.state.summary, status: status, space: space)
+                .padding(.top, 10)
         }
     }
 
-    /// 截图时让水面停住，不然模拟器会被拖得很慢。
+    @ViewBuilder
+    private func cards(_ summary: UsageSummary) -> some View {
+        // 「彩色方块」把这些画在方块里了。
+        if style != .tiles {
+            if !summary.parts.isEmpty {
+                PartsCard(summary: summary)
+                    .entrance(2)
+            }
+            if style == .sea {
+                TileRow(summary: summary, space: space)
+                    .entrance(3)
+            } else if let outlook = summary.outlook {
+                OutlookCard(outlook: outlook)
+                    .entrance(3)
+            }
+        }
+        UsageChartCard(summary: summary, span: firstSpan)
+            .entrance(4)
+        if summary.months.count > 1 {
+            MonthsCard(months: summary.months)
+                .entrance(5)
+        }
+    }
+
+    private var status: String {
+        var text = model.isBusy ? "正在读取…" : model.state.summary?.freshness ?? ""
+        if !model.isBusy, model.state.summary?.isFromEarlierMonth == true { text = "这个月的还没读到 · \(text)" }
+        return model.isDemo ? "模拟数据 · \(text)" : text
+    }
+
+    // MARK: 背景
+
+    /// 水面离屏幕顶上多远。流量用得越多，海面越低。
+    private var surface: CGFloat {
+        222 + 170 * (1 - CGFloat(model.state.summary?.remainingFraction ?? 1))
+    }
+
+    private var isNight: Bool { systemScheme == .dark }
+    private var isLow: Bool { model.state.summary?.isLow == true }
+
+    private var backdrop: some View {
+        ZStack {
+            switch style {
+            case .sea:
+                // 万一画不出海，也有个底色，白字不会看不见。
+                LinearGradient(colors: [Color(hex: 0x1F74D6), Color(hex: 0x06225F)], startPoint: .top, endPoint: .bottom)
+                SeaView(sea: sea, surface: surface, isNight: isNight, isLow: isLow,
+                        isMoving: scenePhase == .active && path.isEmpty && !isStill)
+                    .transition(.opacity)
+            case .tiles:
+                Theme.page
+                    .transition(.opacity)
+            case .rings:
+                RingsBackdrop(color: isLow ? Rings.alarm[0] : Rings.remaining[0])
+                    .transition(.opacity)
+            }
+        }
+        .ignoresSafeArea()
+        .animation(.smooth(duration: 0.5), value: style)
+    }
+
+    /// 截图时让海停住，不然模拟器会被拖得很慢。关掉动态效果的人看到的也是不动的海。
     private var isStill: Bool {
         #if DEBUG
-        return UserDefaults.standard.bool(forKey: "still")
-        #else
-        return false
+        if UserDefaults.standard.bool(forKey: "still") { return true }
         #endif
+        return reduceMotion
     }
 
     private var firstSpan: UsageChartCard.Span {
@@ -138,17 +225,40 @@ struct HomeView: View {
         return .week
     }
 
-    private func statusText(_ summary: UsageSummary) -> String {
-        if model.isBusy { return "正在读取…" }
-        return summary.isFromEarlierMonth ? "这个月的还没读到 · \(summary.freshness)" : summary.freshness
+    // MARK: 顶上和底下
+
+    private var hasDarkTop: Bool {
+        switch style {
+        case .sea: return isUnderWater || isNight || isLow
+        case .tiles: return isNight
+        case .rings: return true
+        }
     }
 
-    /// 顶上淡淡的颜色，快用完时变红。
-    private var backdrop: some View {
-        let color = model.state.summary?.isLow == true ? Theme.red : Theme.blue
-        return LinearGradient(colors: [color.opacity(0.28), color.opacity(0)], startPoint: .top, endPoint: .center)
-            .background(Theme.page)
-            .ignoresSafeArea()
+    private var barScheme: ColorScheme { hasDarkTop ? .dark : .light }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Text("我的流量")
+                .font(.title.bold())
+                .foregroundStyle(hasDarkTop ? Color.white : Color(hex: 0x0B2A55))
+                .animation(.smooth(duration: 0.25), value: hasDarkTop)
+                .fixedSize()
+                .accessibilityAddTraits(.isHeader)
+        }
+        .sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                Picker("换风格", selection: $style) {
+                    ForEach(AppStyle.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
+                }
+            } label: {
+                Image(systemName: "paintpalette")
+            }
+            .accessibilityLabel("换风格")
+        }
+        ToolbarItem(placement: .topBarTrailing) { menu }
     }
 
     private var menu: some View {
@@ -178,6 +288,7 @@ struct HomeView: View {
             Group {
                 if model.isBusy {
                     ProgressView()
+                        .tint(style.look.buttonInk)
                 } else if model.state.hasAccount {
                     Label("刷新", systemImage: "arrow.clockwise")
                 } else {
@@ -185,10 +296,11 @@ struct HomeView: View {
                 }
             }
             .font(.headline)
+            .foregroundStyle(style.look.buttonInk)
             .frame(maxWidth: .infinity, minHeight: 34)
         }
         .buttonStyle(.glassProminent)
-        .tint(Theme.buttonBlue)
+        .tint(style.look.button)
         .disabled(model.isBusy)
         .padding(.horizontal, 24)
         .padding(.bottom, 4)
@@ -205,7 +317,7 @@ struct HomeView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .tint(Theme.blue)
+        .tint(.green)
         .card()
     }
 

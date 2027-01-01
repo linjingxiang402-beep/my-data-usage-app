@@ -20,12 +20,21 @@ struct UsageHistory: Codable, Equatable, Sendable {
         var usedMB: Double
     }
 
+    /// 今天某个时间读到的累计用量，用来画今天的曲线。
+    struct Point: Codable, Equatable, Sendable {
+        var at: Date
+        /// 今天到这时一共用了多少。
+        var usedMB: Double
+    }
+
     static let keptDays = 40
     static let keptMonths = 12
 
     private(set) var days: [Day] = []
     /// 旧版本存的数据没有这一项。必须是可选的，不然旧记录会读不出来。
     private(set) var months: [Month]?
+    /// 只有今天的。和上面一样，旧数据里没有。
+    private(set) var todayPoints: [Point]?
 
     subscript(key: String) -> Day? {
         days.last { $0.day == key }
@@ -52,6 +61,7 @@ struct UsageHistory: Codable, Equatable, Sendable {
         }
         settleNewMonth(reading, calendar: calendar)
         recordMonth(reading, calendar: calendar)
+        recordPoint(reading, calendar: calendar)
         if days.count > Self.keptDays {
             days.removeFirst(days.count - Self.keptDays)
         }
@@ -73,6 +83,17 @@ struct UsageHistory: Codable, Equatable, Sendable {
             excess -= moved
             if first > 0, days[first - 1].day == lastOfMonth { days[first - 1].usedMB += moved }
         }
+    }
+
+    private mutating func recordPoint(_ reading: UsageReading, calendar: BillingCalendar) {
+        let today = calendar.dayKey(reading.takenAt)
+        guard let used = self[today]?.usedMB else { return }
+        // 月初清零会让今天的数字变小，之前的点就不对了。
+        var points = (todayPoints ?? []).filter {
+            calendar.dayKey($0.at) == today && $0.at < reading.takenAt && $0.usedMB <= used
+        }
+        points.append(Point(at: reading.takenAt, usedMB: used))
+        todayPoints = Array(points.suffix(200))
     }
 
     private mutating func recordMonth(_ reading: UsageReading, calendar: BillingCalendar) {

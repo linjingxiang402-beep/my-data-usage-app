@@ -5,7 +5,9 @@ import WidgetKit
 struct DataUsageWidgetBundle: WidgetBundle {
     var body: some Widget {
         DataUsageWidget()
-        WaterLevelWidget()
+        SeaWidget()
+        TilesWidget()
+        RingsWidget()
     }
 }
 
@@ -24,29 +26,68 @@ struct DataUsageWidget: Widget {
     }
 }
 
-/// 整个小组件就是一缸水，剩得越少水位越低。
-struct WaterLevelWidget: Widget {
+/// 和 App 三种样子配套的小组件，只有颜色和画法不同。
+@MainActor
+private func styledWidget<Content: View, Background: View>(
+    kind: String, name: LocalizedStringKey, about: LocalizedStringKey,
+    @ViewBuilder content: @escaping (UsageSummary, Bool) -> Content,
+    @ViewBuilder background: @escaping (UsageSummary, Bool) -> Background
+) -> some WidgetConfiguration {
+    StaticConfiguration(kind: kind, provider: UsageProvider()) { entry in
+        StyledWidgetView(entry: entry, content: content, background: background)
+    }
+    .configurationDisplayName(name)
+    .description(about)
+    .supportedFamilies([.systemSmall, .systemMedium])
+    // 颜色要铺满整个小组件，边距由画面自己留。
+    .contentMarginsDisabled()
+}
+
+struct SeaWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "WaterLevelWidget", provider: UsageProvider()) { entry in
-            WaterLevelWidgetView(entry: entry)
+        styledWidget(kind: "SeaWidget", name: "深海", about: "流量用得越多，海面越低。") {
+            SeaWidgetView(summary: $0, isWide: $1)
+        } background: { summary, _ in
+            SeaWidgetBackground(summary: summary)
         }
-        .configurationDisplayName("流量水位")
-        .description("剩得越少，水位越低。")
-        .supportedFamilies([.systemSmall, .systemMedium])
-        // 水要铺满整个小组件，边距由画面自己留。
-        .contentMarginsDisabled()
     }
 }
 
-private struct WaterLevelWidgetView: View {
+struct TilesWidget: Widget {
+    var body: some WidgetConfiguration {
+        styledWidget(kind: "TilesWidget", name: "彩色方块", about: "每个数字一块颜色。") {
+            TilesWidgetView(summary: $0, isWide: $1)
+        } background: { summary, isWide in
+            if isWide {
+                Color(uiColor: .secondarySystemGroupedBackground)
+            } else {
+                Rectangle().fill(TilesWidgetView.fill(summary))
+            }
+        }
+    }
+}
+
+struct RingsWidget: Widget {
+    var body: some WidgetConfiguration {
+        styledWidget(kind: "RingsWidget", name: "发光圆环", about: "剩余流量、今天、这个月，三个圆环。") {
+            RingsWidgetView(summary: $0, isWide: $1)
+        } background: { _, _ in
+            Color(hex: 0x05070D)
+        }
+    }
+}
+
+private struct StyledWidgetView<Content: View, Background: View>: View {
     @Environment(\.widgetFamily) private var family
     let entry: UsageEntry
+    @ViewBuilder let content: (UsageSummary, Bool) -> Content
+    @ViewBuilder let background: (UsageSummary, Bool) -> Background
 
     var body: some View {
         switch entry.content {
         case .usage(let summary):
-            WaterLevelView(summary: summary, isWide: family == .systemMedium)
-                .containerBackground(for: .widget) { WaterBackground(summary: summary) }
+            content(summary, family == .systemMedium)
+                .containerBackground(for: .widget) { background(summary, family == .systemMedium) }
         case .message, .loading:
             UsageWidgetView(entry: entry)
                 .padding(16)

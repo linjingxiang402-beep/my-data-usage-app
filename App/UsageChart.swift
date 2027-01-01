@@ -68,6 +68,7 @@ private struct BarColumns: View {
 
     private let chartHeight: CGFloat = 110
 
+    @Environment(\.look) private var look
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hasGrown = false
 
@@ -130,12 +131,12 @@ private struct BarColumns: View {
     @ViewBuilder
     private func shape(_ bar: UsageSummary.Bar) -> some View {
         if bar.usedMB != nil {
-            UnevenRoundedRectangle(topLeadingRadius: isDense ? 3 : 7, topTrailingRadius: isDense ? 3 : 7)
-                .fill(Theme.water(isLow: false))
-                .frame(width: isDense ? 7 : 28)
+            RoundedRectangle(cornerRadius: isDense ? 3 : 9)
+                .fill(bar.isToday ? look.today : look.bar)
+                .frame(width: isDense ? 7 : 30)
         } else {
             Circle()
-                .fill(Theme.track)
+                .fill(look.faint.opacity(bar.isFuture ? 0.35 : 0.8))
                 .frame(width: 3, height: 3)
         }
     }
@@ -143,6 +144,7 @@ private struct BarColumns: View {
 
 /// 每个月一共用了多少。只有一个月时没什么可比的，不显示。
 struct MonthsCard: View {
+    @Environment(\.look) private var look
     let months: [UsageSummary.Month]
 
     var body: some View {
@@ -153,7 +155,7 @@ struct MonthsCard: View {
                 HStack(spacing: 10) {
                     Text(month.label)
                         .frame(width: 42, alignment: .leading)
-                    LevelBar(fraction: month.fraction, color: month.isCurrent ? Theme.blue : Theme.blue.opacity(0.45))
+                    LevelBar(fraction: month.fraction, color: month.isCurrent ? look.accent : look.accent.opacity(0.5))
                     Text(month.text)
                         .monospacedDigit()
                         .frame(width: 76, alignment: .trailing)
@@ -171,13 +173,14 @@ struct MonthsCard: View {
 
 /// 一条细长的横条。
 struct LevelBar: View {
+    @Environment(\.look) private var look
     let fraction: Double
     let color: Color
 
     var body: some View {
         GeometryReader { space in
             ZStack(alignment: .leading) {
-                Capsule().fill(Theme.track)
+                Capsule().fill(look.track)
                 if fraction > 0 {
                     Capsule().fill(color)
                         .frame(width: max(8, space.size.width * fraction))

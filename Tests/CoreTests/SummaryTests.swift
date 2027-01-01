@@ -2,16 +2,6 @@ import Foundation
 import Testing
 @testable import MyDataUsageCore
 
-private func reading(_ usedMB: Double, _ date: Date) -> UsageReading {
-    UsageReading(totalMB: 102400, usedMB: usedMB, takenAt: date)
-}
-
-private func history(_ readings: [(Double, Date)]) -> UsageHistory {
-    var history = UsageHistory()
-    for (used, date) in readings { history.record(reading(used, date), calendar: calendar) }
-    return history
-}
-
 @Suite struct CalendarTests {
     @Test func 离重置还有几天() {
         #expect(calendar.daysUntilReset(at(1, 14)) == 18)

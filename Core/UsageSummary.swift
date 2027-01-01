@@ -12,6 +12,9 @@ struct UsageSummary: Equatable, Sendable {
         let usedMB: Double?
         /// 0...1，相对这几天里用得最多的那天。
         let height: Double
+        let isToday: Bool
+        /// 还没到的日子。
+        let isFuture: Bool
 
         var valueText: String { usedMB.map(DataAmount.short) ?? "–" }
     }
@@ -34,12 +37,18 @@ struct UsageSummary: Equatable, Sendable {
         let text: String
         /// 这一份还剩几成，0...1。
         let fraction: Double
+        /// 剩下的占全部总量的比例，用来把几份画在同一根条上。
+        let share: Double
+        /// 只写还剩多少。
+        let remaining: String
 
         var id: String { title }
 
-        init(_ title: String, _ part: UsageParts.Part) {
+        init(_ title: String, _ part: UsageParts.Part, of totalMB: Double) {
             self.title = title
             fraction = part.totalMB > 0 ? min(1, part.remainingMB / part.totalMB) : 0
+            share = totalMB > 0 ? min(1, part.remainingMB / totalMB) : 0
+            remaining = part.totalMB > 0 ? DataAmount(megabytes: part.remainingMB).text : "目前没有"
             text = part.totalMB > 0
                 ? "还剩 \(DataAmount(megabytes: part.remainingMB).text)，共 \(DataAmount.total(megabytes: part.totalMB).text)"
                 : "目前没有"
@@ -61,6 +70,15 @@ struct UsageSummary: Equatable, Sendable {
             case .runsOut(let day): return "照最近几天的用法，大概\(day)就用完了。"
             }
         }
+
+        /// 放在小标签里的短说法。
+        var short: String {
+            switch self {
+            case .needsDays(let days): return "再记 \(days) 天可估算"
+            case .enough: return "够用到月底"
+            case .runsOut(let day): return day == "今天" ? "今天会用完" : "约\(day.trimmingCharacters(in: .whitespaces))用完"
+            }
+        }
     }
 
     static let unknown = "–"
@@ -80,6 +98,8 @@ struct UsageSummary: Equatable, Sendable {
     let daysUntilReset: Int
     /// 数据太旧、估算没有意义时是 nil。
     let outlook: Outlook?
+    /// 点进去以后的那几页要用的内容。
+    let details: UsageDetails
     /// 最近 7 天。
     let bars: [Bar]
     /// 这个月从 1 号到最后一天。
@@ -123,8 +143,8 @@ struct UsageSummary: Equatable, Sendable {
         let known = isFromEarlierMonth ? nil : reading.parts
         hasCarriedOver = known.map { $0.carried.totalMB > 0 } ?? false
         parts = known.map { known in
-            [Part("上月留下", known.carried), Part("本月套餐", known.plan)]
-                + (known.other.totalMB > 0 ? [Part("其他流量包", known.other)] : [])
+            [Part("上月留下", known.carried, of: reading.totalMB), Part("本月套餐", known.plan, of: reading.totalMB)]
+                + (known.other.totalMB > 0 ? [Part("其他流量包", known.other, of: reading.totalMB)] : [])
         } ?? []
         perDay = isFromEarlierMonth
             ? Self.unknown
@@ -137,10 +157,12 @@ struct UsageSummary: Equatable, Sendable {
             "今天从 \(Self.time($0, clock)) 才开始记，之前用掉的没算进去。"
         }
 
-        bars = Self.bars((-6...0).map { calendar.day($0, from: now) }, usage.history, calendar) { date in
+        details = UsageDetails(reading, usage.history, isCurrent: !isFromEarlierMonth, now: now,
+                               calendar: calendar, clock: clock)
+        bars = Self.bars((-6...0).map { calendar.day($0, from: now) }, usage.history, calendar, now: now) { date in
             calendar.dayKey(date) == todayKey ? "今天" : calendar.weekdayName(date)
         }
-        monthBars = Self.bars(calendar.daysOfMonth(now), usage.history, calendar) { String(calendar.dayOfMonth($0)) }
+        monthBars = Self.bars(calendar.daysOfMonth(now), usage.history, calendar, now: now) { String(calendar.dayOfMonth($0)) }
 
         let totals = (usage.history.months ?? []).suffix(Self.shownMonths)
         let most = totals.map(\.usedMB).max() ?? 0
@@ -162,14 +184,16 @@ struct UsageSummary: Equatable, Sendable {
     }
 
     private static func bars(_ dates: [Date], _ history: UsageHistory, _ calendar: BillingCalendar,
-                             label: (Date) -> String) -> [Bar] {
+                             now: Date, label: (Date) -> String) -> [Bar] {
         let amounts = dates.map { history[calendar.dayKey($0)]?.usedMB }
         let highest = amounts.compactMap { $0 }.max() ?? 0
+        let today = calendar.dayKey(now)
         return zip(dates, amounts).map { date, amount in
             let parts = calendar.calendar.dateComponents([.month, .day], from: date)
             return Bar(id: calendar.dayKey(date), label: label(date),
                        title: "\(parts.month ?? 0)月\(parts.day ?? 0)日 \(calendar.weekdayName(date))",
-                       usedMB: amount, height: highest > 0 ? (amount ?? 0) / highest : 0)
+                       usedMB: amount, height: highest > 0 ? (amount ?? 0) / highest : 0,
+                       isToday: calendar.dayKey(date) == today, isFuture: calendar.dayKey(date) > today)
         }
     }
 

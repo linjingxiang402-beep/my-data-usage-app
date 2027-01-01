@@ -17,10 +17,10 @@ project.root_object.attributes['LastSwiftUpdateCheck'] = '2600'
 
 config = project.new_file('Config/App.xcconfig')
 
-# 每个文件夹对应一个分组，里面的 Swift 文件按名字排序。
+# 每个文件夹对应一个分组，里面的代码文件按名字排序。
 sources = %w[Core Shared App Widget Tests/AppTests].to_h do |folder|
   group = project.new_group(File.basename(folder), folder)
-  files = Dir.children(File.join(ROOT, folder)).grep(/\.swift\z/).sort.map { |name| group.new_file(name) }
+  files = Dir.children(File.join(ROOT, folder)).grep(/\.(swift|metal)\z/).sort.map { |name| group.new_file(name) }
   [folder, files]
 end
 assets = project['App'].new_file('Assets.xcassets')
