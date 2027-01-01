@@ -79,7 +79,7 @@ struct TileRow: View {
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.footnote.weight(.bold))
-                        .foregroundStyle(.secondary)
+                        .faint()
                 }
                 .frame(height: 24)
                 .accessibilityHidden(true)
@@ -89,7 +89,7 @@ struct TileRow: View {
                     .animation(.snappy, value: value)
                 Text(title)
                     .font(.footnote.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .faint()
             }
             .lineLimit(1)
             .minimumScaleFactor(0.6)
@@ -131,7 +131,7 @@ struct TilesHero: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         }
-        .foregroundStyle(.white, .white.opacity(0.88))
+        .look(.colored)
     }
 
     private var remaining: some View {
@@ -213,7 +213,7 @@ struct TilesHero: View {
                     .contentTransition(.numericText())
                 Text(title)
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .faint()
             }
         }
         .tile(color, alignment: .leading)
@@ -279,7 +279,7 @@ struct RingsHero: View {
                             BigAmount(amount: summary.remaining, size: 42)
                             Text(summary.isFromEarlierMonth ? "上月剩余" : "本月剩余")
                                 .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                                .faint()
                         }
                         .frame(width: 112)
                     }
@@ -296,7 +296,7 @@ struct RingsHero: View {
             }
             Text(status)
                 .font(.footnote.weight(.medium))
-                .foregroundStyle(.secondary)
+                .faint()
         }
         .frame(maxWidth: .infinity)
         .onAppear {
@@ -321,7 +321,7 @@ struct RingsHero: View {
                     .contentTransition(.numericText())
                 Text(note)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .faint()
             }
             .lineLimit(1)
             .minimumScaleFactor(0.6)

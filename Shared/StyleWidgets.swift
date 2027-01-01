@@ -243,8 +243,8 @@ struct RingsWidgetView: View {
             VStack(spacing: 7) {
                 Rings(summary: summary, width: isWide ? 12.5 : 10, glow: 5)
                     .overlay {
-                        WidgetAmount(amount: summary.remaining, size: isWide ? 19 : 15)
-                            .frame(width: isWide ? 58 : 44)
+                        WidgetAmount(amount: summary.remaining, size: isWide ? 18 : 15)
+                            .frame(width: isWide ? 52 : 44)
                     }
                     .aspectRatio(1, contentMode: .fit)
                 if !isWide {

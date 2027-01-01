@@ -77,7 +77,7 @@ struct Look {
         accent: Theme.blue, button: Theme.buttonBlue, buttonInk: .white)
 
     static let rings = Look(
-        ink: .white, faint: .white.opacity(0.68), card: .white.opacity(0.1), border: .clear,
+        ink: .white, faint: .white.opacity(0.72), card: .white.opacity(0.1), border: .clear,
         track: .white.opacity(0.14), carried: Color(hex: 0x4FE3D0), plan: Color(hex: 0x3D8BFF),
         bar: fade(0x2FAE6A, 0x1E7F4C), today: fade(0xC6FF4F, 0x25D366),
         accent: Color(hex: 0x7BEA5B), button: Color(hex: 0x2563EB), buttonInk: .white)
@@ -102,10 +102,13 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// 里面的卡片、主要文字和次要文字都跟着换颜色。
+    /// 里面的卡片和文字都跟着换颜色。
     func look(_ look: Look) -> some View {
-        environment(\.look, look).foregroundStyle(look.ink, look.faint)
+        environment(\.look, look).foregroundStyle(look.ink)
     }
+
+    /// 次要的文字。不用系统的 .secondary，它在彩色背景上太暗。
+    func faint() -> some View { modifier(Faint()) }
 
     func card(padding: CGFloat = 18) -> some View { modifier(Card(padding: padding)) }
 
@@ -124,6 +127,14 @@ private struct Card: ViewModifier {
             .background(look.card, in: RoundedRectangle(cornerRadius: 24))
             .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(look.border, lineWidth: 1) }
             .contentShape(RoundedRectangle(cornerRadius: 24))
+    }
+}
+
+private struct Faint: ViewModifier {
+    @Environment(\.look) private var look
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(look.faint)
     }
 }
 

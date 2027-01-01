@@ -18,8 +18,8 @@ struct HomeView: View {
     @State private var model = HomeModel()
     @State private var sea = Sea()
     @State private var path: [Detail] = []
-    /// 「深海」里往下滚到水面以下了，顶上的标题要换成白色。
-    @State private var isUnderWater = false
+    /// 往下滚了以后，标题先收起来，不和卡片里的字叠在一起。
+    @State private var isScrolled = false
     @State private var sheet: Sheet?
     @State private var asksToClear = false
     @State private var clearFailed = false
@@ -32,7 +32,7 @@ struct HomeView: View {
             }
             .background { backdrop }
             .toolbar { toolbar }
-            .toolbarColorScheme(barScheme, for: .navigationBar)
+            .toolbarColorScheme(style == .rings ? .dark : nil, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: Detail.self) { detail in
                 if let summary = model.state.summary {
@@ -112,8 +112,7 @@ struct HomeView: View {
         }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
             sea.scroll = offset
-            let isUnder = surface - offset < 84
-            if isUnder != isUnderWater { isUnderWater = isUnder }
+            if isScrolled != (offset > 20) { isScrolled = offset > 20 }
         }
         #if DEBUG
         .defaultScrollAnchor(UserDefaults.standard.string(forKey: "scroll") == "bottom" ? .bottom : .top)
@@ -137,7 +136,6 @@ struct HomeView: View {
                     // 左右各有 16 点的边距。
                     sea.splash(at: Double(place.x / 408))
                 }
-                .sensoryFeedback(.impact(weight: .light), trigger: isUnderWater)
         case .tiles:
             if let summary = model.state.summary {
                 TilesHero(summary: summary, status: status, space: space)
@@ -229,13 +227,11 @@ struct HomeView: View {
 
     private var hasDarkTop: Bool {
         switch style {
-        case .sea: return isUnderWater || isNight || isLow
+        case .sea: return isNight || isLow
         case .tiles: return isNight
         case .rings: return true
         }
     }
-
-    private var barScheme: ColorScheme { hasDarkTop ? .dark : .light }
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
@@ -243,7 +239,8 @@ struct HomeView: View {
             Text("我的流量")
                 .font(.title.bold())
                 .foregroundStyle(hasDarkTop ? Color.white : Color(hex: 0x0B2A55))
-                .animation(.smooth(duration: 0.25), value: hasDarkTop)
+                .opacity(isScrolled ? 0 : 1)
+                .animation(.smooth(duration: 0.2), value: isScrolled)
                 .fixedSize()
                 .accessibilityAddTraits(.isHeader)
         }
@@ -314,7 +311,7 @@ struct HomeView: View {
                     .font(.headline)
                 Text("剩下不到一成，或者今天用得特别多时，发通知告诉你。")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .faint()
             }
         }
         .tint(.green)
@@ -329,7 +326,7 @@ struct HomeView: View {
                 ? "点下面的「刷新」读取一次。"
                 : "登录以后，这里会显示这个月还剩多少流量。")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .faint()
         }
         .card()
     }

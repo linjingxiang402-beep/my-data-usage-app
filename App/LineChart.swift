@@ -15,8 +15,8 @@ struct LineChart: View {
     let marks: [Mark]
     /// 从最后一个点画一条虚线到这里，表示估算。
     var forecast: UsageDetails.Point?
-    /// 一条横着的虚线，例如今天的额度。
-    var limit: Double?
+    /// 纵坐标的数字写在右边，给左边很高的线让位置。
+    var hasTrailingLabels = false
     @Binding var selected: Int?
 
     @Environment(\.look) private var look
@@ -35,13 +35,6 @@ struct LineChart: View {
                         .fill(LinearGradient(colors: [look.accent.opacity(0.42), look.accent.opacity(0.03)],
                                              startPoint: .top, endPoint: .bottom))
                         .opacity(isDrawn || reduceMotion ? 1 : 0)
-                    if let limit {
-                        Path { path in
-                            path.move(to: CGPoint(x: 0, y: y(limit, size)))
-                            path.addLine(to: CGPoint(x: size.width, y: y(limit, size)))
-                        }
-                        .stroke(look.ink.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
-                    }
                     line(size)
                         .trim(from: 0, to: isDrawn || reduceMotion ? 1 : 0)
                         .stroke(look.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
@@ -79,11 +72,11 @@ struct LineChart: View {
                 Rectangle()
                     .fill(look.track)
                     .frame(height: 1)
-                    .overlay(alignment: .topLeading) {
+                    .overlay(alignment: hasTrailingLabels ? .topTrailing : .topLeading) {
                         if level > 0 {
                             Text(DataAmount(megabytes: top * level).text)
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .faint()
                                 .fixedSize()
                                 .offset(y: 3)
                         }
@@ -98,7 +91,7 @@ struct LineChart: View {
             ForEach(marks) { mark in
                 Text(mark.text)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .faint()
                     .fixedSize()
                     // 最左和最右的字往里收一点，不超出卡片。
                     .position(x: min(space.size.width - 14, max(14, space.size.width * mark.x)), y: 8)

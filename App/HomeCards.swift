@@ -44,7 +44,7 @@ struct PartsCard: View {
             if summary.hasCarriedOver {
                 Text("先扣上月留下的，到这个月底没用完就没有了。")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .faint()
             }
         }
         .card()
@@ -124,7 +124,7 @@ struct OutlookCard: View {
             case .runsOut:
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             case .needsDays:
-                Image(systemName: "clock").foregroundStyle(.secondary)
+                Image(systemName: "clock").faint()
             }
         }
         .font(.subheadline)

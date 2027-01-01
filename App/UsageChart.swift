@@ -10,6 +10,7 @@ struct UsageChartCard: View {
 
     let summary: UsageSummary
 
+    @Environment(\.look) private var look
     @State private var span: Span
     @State private var selected: String?
 
@@ -34,7 +35,7 @@ struct UsageChartCard: View {
             }
             Text(caption)
                 .font(.subheadline)
-                .foregroundStyle(selected == nil ? .secondary : .primary)
+                .foregroundStyle(selected == nil ? look.faint : look.ink)
                 .contentTransition(.numericText())
                 .animation(.snappy(duration: 0.2), value: caption)
             BarColumns(bars: bars, isDense: span == .month, selected: $selected)
@@ -47,7 +48,7 @@ struct UsageChartCard: View {
                 Text("从你开始用这个 App 那天起记录，之前的没有。")
             }
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .faint()
         }
         .card()
         .onChange(of: span) { _, _ in selected = nil }
@@ -105,7 +106,7 @@ private struct BarColumns: View {
             if !isDense {
                 Text(bar.valueText)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .faint()
                     .frame(height: 16)
             }
             shape(bar)
@@ -116,7 +117,7 @@ private struct BarColumns: View {
                 .opacity(selected == nil || selected == bar.id ? 1 : 0.35)
             Text(isDense && index % 7 != 0 ? " " : bar.label)
                 .font(isDense ? .caption : .footnote)
-                .foregroundStyle(.secondary)
+                .faint()
                 .fixedSize()
                 .frame(height: 16)
         }
@@ -165,7 +166,7 @@ struct MonthsCard: View {
             }
             Text("按每个月最后一次读到的数字算，这个月的还会增加。")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .faint()
         }
         .card()
     }

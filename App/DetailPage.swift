@@ -28,7 +28,15 @@ struct DetailPage: View {
         .background { backdrop.ignoresSafeArea() }
         .navigationTitle(detail.title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbar {
+            // 背景一直是深色，标题要一直是白字。
+            ToolbarItem(placement: .principal) {
+                Text(detail.title)
+                    .font(.headline)
+                    .foregroundStyle(.white)
+            }
+        }
+        .toolbarColorScheme(style == .rings ? .dark : nil, for: .navigationBar)
         .look(style == .tiles ? .colored : style.look)
         .environment(\.colorScheme, .dark)
     }
@@ -97,7 +105,7 @@ private struct Fact: View {
                 .font(.headline)
             Text(title)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .faint()
         }
         .lineLimit(1)
         .minimumScaleFactor(0.6)
@@ -133,7 +141,7 @@ private struct ResetPage: View {
         .entrance(2)
         Text("从你开始用这个 App 那天起记录。平均只算记录完整的日子，今天还没过完，不算。")
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .faint()
             .padding(.horizontal, 4)
             .entrance(3)
     }
@@ -156,7 +164,7 @@ private struct ResetPage: View {
                 ForEach(["一", "二", "三", "四", "五", "六", "日"], id: \.self) { name in
                     Text(name)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .faint()
                 }
                 ForEach(0..<details.leadingBlanks, id: \.self) { _ in
                     Color.clear
@@ -172,7 +180,7 @@ private struct ResetPage: View {
             }
             Text("点一天看用了多少。水越满，那天用得越多。")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .faint()
         }
         .card()
         .sensoryFeedback(.selection, trigger: selected)
@@ -254,7 +262,7 @@ private struct TodayPage: View {
                     .font(.subheadline)
                 Text("额度是把今天开始时剩下的流量，平均分给到月底的每一天。")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .faint()
             }
             .card()
             .entrance(1)
@@ -270,7 +278,7 @@ private struct TodayPage: View {
         if let note = summary.todayNote {
             Text(note)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .faint()
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 4)
                 .entrance(4)
@@ -284,7 +292,7 @@ private struct TodayPage: View {
             if details.todayLine.count > 1 {
                 Text(caption)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .faint()
                     .contentTransition(.numericText())
                     .animation(.snappy(duration: 0.2), value: selected)
                 LineChart(points: details.todayLine, top: max(1, (details.todayLine.map(\.megabytes).max() ?? 1) * 1.15),
@@ -292,7 +300,7 @@ private struct TodayPage: View {
             } else {
                 Text("今天再多读几次，这里就会画出一条线，看得出几点用得多。小组件自己刷新也算。")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .faint()
             }
         }
         .card()
@@ -358,7 +366,7 @@ private struct EnoughPage: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("如果每天用 \(String(format: "%.1f", perDayGB)) GB")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .faint()
                 Text(forecast.emptyDay.map { "\($0)就用完了" } ?? "月底还剩 \(gigabytes(forecast.leftMB))")
                     .font(.title2.bold())
                     .contentTransition(.numericText())
@@ -371,11 +379,11 @@ private struct EnoughPage: View {
             }
             .tint(look.accent)
             LineChart(points: details.remainingLine, top: max(1, details.totalMB),
-                      marks: marks, forecast: forecast.end, selected: $selected)
+                      marks: marks, forecast: forecast.end, hasTrailingLabels: true, selected: $selected)
                 .animation(.smooth(duration: 0.25), value: perDayGB)
             Text("实线是这个月到现在剩下的流量，虚线是照上面的用法往后估算的。")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .faint()
         }
         .card()
         .sensoryFeedback(.selection, trigger: perDayGB)
