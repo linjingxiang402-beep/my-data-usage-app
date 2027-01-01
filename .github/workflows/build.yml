@@ -15,7 +15,7 @@ jobs:
   build:
     name: 测试、截图、打包
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       PICTURES: ${{ github.workspace }}/pictures
     steps:
@@ -71,7 +71,7 @@ jobs:
             name=$1; look=$2; shift 2
             xcrun simctl ui "$SIMULATOR" appearance "$look"
             xcrun simctl launch --terminate-running-process "$SIMULATOR" "$bundle" \
-              -AppleLanguages "(zh-Hans)" "$@"
+              -AppleLanguages "(zh-Hans)" -still YES "$@"
             sleep 4
             xcrun simctl io "$SIMULATOR" screenshot "$PICTURES/$name.png"
           }
@@ -85,6 +85,8 @@ jobs:
           shot 登录页 light -demo empty -sheet login
           shot 填验证码 light -demo empty -sheet code
           shot 查看出错原因 light -demo failed -sheet diagnostics
+          # 后面编译用不到模拟器，关掉省得抢资源。
+          xcrun simctl shutdown "$SIMULATOR"
 
       - name: 编译正式版（不签名）
         run: |

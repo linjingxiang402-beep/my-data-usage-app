@@ -13,9 +13,20 @@ struct WaterBall: View {
     @State private var level = 0.0
 
     var body: some View {
-        TimelineView(.animation(paused: !isMoving || reduceMotion)) { timeline in
-            // 取余数，免得数字太大、算不准。
-            picture(time: timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600))
+        ZStack {
+            // 不动的部分放在外面，不用每一帧都重画，尤其是阴影。
+            Circle()
+                .fill(Theme.card)
+                .shadow(color: (summary.isLow ? Theme.red : Theme.blue).opacity(0.3), radius: 22, y: 10)
+            text
+                .foregroundStyle(Color.primary)
+            TimelineView(.animation(paused: !isMoving || reduceMotion)) { timeline in
+                // 取余数，免得数字太大、算不准。
+                water(time: timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600))
+            }
+            .clipShape(Circle())
+            Circle()
+                .strokeBorder(Color.white.opacity(0.35), lineWidth: 3)
         }
         .frame(width: size, height: size)
         .onChange(of: summary.remainingFraction, initial: true) { _, new in
@@ -26,22 +37,20 @@ struct WaterBall: View {
         .accessibilityValue("\(summary.remaining.text)，共 \(summary.total.text)")
     }
 
-    private func picture(time: Double) -> some View {
+    /// 前面那层水不透明，正好盖住下面的深色字，再把白字画在水里。
+    private func water(time: Double) -> some View {
         let front = Water(level: level, phase: time * 0.32, waveHeight: 7)
         let back = Water(level: level, phase: 0.45 - time * 0.21, waveHeight: 9)
         return ZStack {
-            Circle().fill(Theme.card)
             back.fill(Theme.water(isLow: summary.isLow)).opacity(0.35)
             front.fill(Theme.water(isLow: summary.isLow))
-            Bubbles(time: time)
-                .mask { front }
-            TwoTone(water: front) { text }
+            ZStack {
+                Bubbles(time: time)
+                text
+                    .foregroundStyle(Color.white)
+            }
+            .mask { front }
         }
-        .clipShape(Circle())
-        .overlay {
-            Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 3)
-        }
-        .shadow(color: (summary.isLow ? Theme.red : Theme.blue).opacity(0.3), radius: 22, y: 10)
     }
 
     private var title: String { summary.isFromEarlierMonth ? "上月剩余" : "本月剩余" }

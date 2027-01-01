@@ -92,7 +92,7 @@ struct HomeView: View {
 
     @ViewBuilder
     private func usage(_ summary: UsageSummary) -> some View {
-        WaterBall(summary: summary, isMoving: scenePhase == .active)
+        WaterBall(summary: summary, isMoving: scenePhase == .active && !isStill)
             .padding(.top, 4)
         VStack(spacing: 3) {
             Text("已用 \(summary.used.text)")
@@ -120,6 +120,15 @@ struct HomeView: View {
         if summary.months.count > 1 {
             MonthsCard(months: summary.months)
         }
+    }
+
+    /// 截图时让水面停住，不然模拟器会被拖得很慢。
+    private var isStill: Bool {
+        #if DEBUG
+        return UserDefaults.standard.bool(forKey: "still")
+        #else
+        return false
+        #endif
     }
 
     private var firstSpan: UsageChartCard.Span {
