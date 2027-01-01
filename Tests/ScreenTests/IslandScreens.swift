@@ -12,12 +12,19 @@ final class IslandScreens: XCTestCase {
         let desktop = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         XCTAssertFalse(desktop.alerts.firstMatch.exists, "有询问框挡着")
         XCUIDevice.shared.press(.home)
-        sleep(3)
-        try save("灵动岛-桌面")
+        // 模拟器有时要等一会儿才显示，所以隔几秒拍一张。
+        for (wait, name) in [(UInt32(2), "2秒"), (4, "6秒"), (8, "14秒")] {
+            sleep(wait)
+            try save("灵动岛-桌面-\(name)")
+        }
 
         desktop.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.035)).press(forDuration: 1.5)
         sleep(2)
         try save("灵动岛-展开")
+        // 点一下空白的地方收起来。
+        desktop.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+        sleep(3)
+        try save("灵动岛-收回")
 
         // 模拟器没有公开的锁屏按钮。
         let lock = NSSelectorFromString("pressLockButton")

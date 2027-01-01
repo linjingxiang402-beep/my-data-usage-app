@@ -36,7 +36,7 @@ struct DetailPage: View {
                     .foregroundStyle(.white)
             }
         }
-        .toolbarColorScheme(style.barScheme(sky), for: .navigationBar)
+        .toolbarColorScheme(style.barScheme(sky, isUnderwater: true), for: .navigationBar)
         .look(style == .tiles ? .colored : style.look)
         .environment(\.colorScheme, .dark)
     }

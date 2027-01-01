@@ -15,9 +15,9 @@ enum AppStyle: String, CaseIterable, Identifiable {
     }
 
     /// 顶上按钮和状态栏的深浅。nil 是跟着手机。
-    func barScheme(_ sky: SeaSky) -> ColorScheme? {
+    func barScheme(_ sky: SeaSky, isUnderwater: Bool) -> ColorScheme? {
         switch self {
-        case .sea: return sky.isDark ? .dark : .light
+        case .sea: return isUnderwater || sky.isDark ? .dark : .light
         case .tiles: return nil
         case .rings: return .dark
         }

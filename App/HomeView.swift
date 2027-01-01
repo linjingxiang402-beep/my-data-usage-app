@@ -25,6 +25,8 @@ struct HomeView: View {
     @State private var clearFailed = false
     @State private var alertsFailed = false
     @State private var weatherFailed = false
+    /// 往下滑以后，屏幕顶上已经是水下了。
+    @State private var isUnderwater = false
     @State private var islandFailed = false
 
     var body: some View {
@@ -34,7 +36,7 @@ struct HomeView: View {
             }
             .background { backdrop }
             .toolbar { toolbar }
-            .toolbarColorScheme(style.barScheme(model.sky), for: .navigationBar)
+            .toolbarColorScheme(style.barScheme(model.sky, isUnderwater: isUnderwater), for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: Detail.self) { detail in
                 if let summary = model.state.summary {
@@ -141,6 +143,7 @@ struct HomeView: View {
         }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
             sea.scroll = offset
+            if isUnderwater != (offset > surface - 70) { isUnderwater = offset > surface - 70 }
             if isScrolled != (offset > 20) { isScrolled = offset > 20 }
         }
         #if DEBUG
