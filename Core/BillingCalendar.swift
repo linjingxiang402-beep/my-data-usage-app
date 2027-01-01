@@ -32,6 +32,11 @@ struct BillingCalendar: Sendable {
         return length - calendar.component(.day, from: date) + 1
     }
 
+    /// 下个月 1 号零点。
+    func nextReset(after date: Date) -> Date {
+        calendar.startOfDay(for: day(daysUntilReset(date), from: date))
+    }
+
     func isSameMonth(_ a: Date, _ b: Date) -> Bool {
         calendar.isDate(a, equalTo: b, toGranularity: .month)
     }

@@ -46,6 +46,33 @@ private struct Setup {
         #expect(s.server.logins == 0)
     }
 
+    @Test func 自动刷新跳过时_点按钮照样去读() async {
+        let s = Setup(token: "t", [usageOK(), usageOK()])
+        _ = await s.service.refresh(.automatic)
+        let coordinator = RefreshCoordinator(), service = s.service
+        async let automatic = coordinator.refresh(service, .automatic)
+        async let button = coordinator.refresh(service, .widgetButton)
+        _ = await automatic
+        #expect(await button == .updated)
+        #expect(s.server.reads == 2)
+    }
+
+    @Test func 点小组件上的刷新会马上读_但不会重新开始已经停下的登录() async {
+        let s = Setup(token: "t", [usageOK(), usageOK()])
+        _ = await s.service.refresh(.automatic)
+        s.later(1)
+        #expect(await s.service.refresh(.widgetButton) == .updated)
+        // 点完以后系统马上会再刷新一次小组件，这次不用再读。
+        #expect(await s.service.refresh(.automatic) == .skipped)
+        #expect(s.server.reads == 2)
+
+        let stopped = Setup([.reply(500, ""), loginOK, usageOK()])
+        _ = await stopped.service.refresh(.automatic)
+        for _ in 0..<5 { _ = await stopped.service.refresh(.widgetButton) }
+        #expect(stopped.server.logins == 1)
+        #expect(stopped.guardState == .needsTap)
+    }
+
     // MARK: 续期
 
     @Test func token过期时先续期_不用登录() async {
@@ -399,8 +426,8 @@ private struct Setup {
         s.server.delay = 200_000_000
         let coordinator = RefreshCoordinator()
         let service = s.service
-        async let a = coordinator.refreshAutomatically(service)
-        async let b = coordinator.refreshAutomatically(service)
+        async let a = coordinator.refresh(service, .automatic)
+        async let b = coordinator.refresh(service, .automatic)
         let results = await [a, b]
         #expect(s.server.reads == 1)
         #expect(results.contains(.updated))

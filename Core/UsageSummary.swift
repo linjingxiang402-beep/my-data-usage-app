@@ -25,7 +25,24 @@ struct UsageSummary: Equatable, Sendable {
             self.title = title
             text = part.totalMB > 0
                 ? "还剩 \(DataAmount(megabytes: part.remainingMB).text)，共 \(DataAmount.total(megabytes: part.totalMB).text)"
-                : "没有"
+                : "目前没有"
+        }
+    }
+
+    /// 照最近几天的用法，够不够用到月底。
+    enum Outlook: Equatable, Sendable {
+        /// 记录还不够，要再记几天。
+        case needsDays(Int)
+        case enough
+        /// 大概哪天用完。
+        case runsOut(String)
+
+        var text: String {
+            switch self {
+            case .needsDays(let days): return "再记 \(days) 天，就能估算够不够用到月底。"
+            case .enough: return "照最近几天的用法，够用到月底。"
+            case .runsOut(let day): return "照最近几天的用法，大概\(day)就用完了。"
+            }
         }
     }
 
@@ -44,6 +61,8 @@ struct UsageSummary: Equatable, Sendable {
     let today: String
     let perDay: String
     let daysUntilReset: Int
+    /// 数据太旧、估算没有意义时是 nil。
+    let outlook: Outlook?
     let bars: [Bar]
 
     /// 例如「23:40 更新」或「数据是 1月14日 23:10 的」。
@@ -54,8 +73,15 @@ struct UsageSummary: Equatable, Sendable {
     /// 今天的记录不是从零点开始时，说明从几点开始。
     let todayNote: String?
 
+    /// 锁屏时间上方的那一行。
+    var lockScreenLine: String {
+        isStale ? "\(remaining.text) · \(freshness)" : "还剩 \(remaining.text) · 今天 \(today)"
+    }
+
     /// 剩余不到一成就变红。
     static let lowFraction = 0.1
+    /// 至少有几个完整的天才估算。
+    static let outlookDays = 3
 
     init?(usage: UsageData, lastFetchFailed: Bool, now: Date,
           calendar: BillingCalendar = BillingCalendar(), clock: TimeZone = .current) {
@@ -69,6 +95,7 @@ struct UsageSummary: Equatable, Sendable {
 
         daysUntilReset = calendar.daysUntilReset(now)
         isFromEarlierMonth = !calendar.isSameMonth(reading.takenAt, now)
+            || usage.history.isWaitingForReset(reading, calendar: calendar)
         // 数据还是上个月的时候，「上月」「本月」会说错，所以不显示。
         let known = isFromEarlierMonth ? nil : reading.parts
         hasCarriedOver = known.map { $0.carried.totalMB > 0 } ?? false
@@ -96,10 +123,30 @@ struct UsageSummary: Equatable, Sendable {
                        usedMB: amount, height: highest > 0 ? (amount ?? 0) / highest : 0)
         }
 
+        outlook = isFromEarlierMonth || calendar.dayKey(reading.takenAt) != todayKey
+            ? nil
+            : Self.outlook(reading, usage.history, now: now, calendar: calendar)
+
         isStale = lastFetchFailed || calendar.dayKey(reading.takenAt) != todayKey
         freshness = isStale
             ? "数据是 \(Self.dateAndTime(reading.takenAt, clock)) 的"
             : "\(Self.time(reading.takenAt, clock)) 更新"
+    }
+
+    private static func outlook(_ reading: UsageReading, _ history: UsageHistory, now: Date,
+                                calendar: BillingCalendar) -> Outlook? {
+        guard reading.remainingMB > 0 else { return nil }
+        // 只算前 7 天里从零点记到零点的。今天还没过完，不算。
+        let complete = (1...7).compactMap { history[calendar.dayKey(calendar.day(-$0, from: now))] }
+            .filter { $0.countedFrom == nil }
+        guard complete.count >= outlookDays else { return .needsDays(outlookDays - complete.count) }
+        let perDay = complete.reduce(0) { $0 + $1.usedMB } / Double(complete.count)
+        guard perDay > 0 else { return .enough }
+        let end = now.addingTimeInterval(min(reading.remainingMB / perDay, 400) * 86400)
+        guard end < calendar.nextReset(after: now) else { return .enough }
+        guard calendar.dayKey(end) != calendar.dayKey(now) else { return .runsOut("今天") }
+        let parts = calendar.calendar.dateComponents([.month, .day], from: end)
+        return .runsOut(" \(parts.month ?? 0)月\(parts.day ?? 0)日 ")
     }
 
     /// 钟点按手机所在的时区显示。

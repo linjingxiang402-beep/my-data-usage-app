@@ -8,6 +8,8 @@ import UIKit
 struct WidgetPictureTests {
     private static let small = CGSize(width: 170, height: 170)
     private static let medium = CGSize(width: 364, height: 170)
+    private static let lockWide = CGSize(width: 172, height: 76)
+    private static let lockRing = CGSize(width: 76, height: 76)
 
     @Test(arguments: [DemoScenario.normal, .low, .stale], [ColorScheme.light, .dark])
     func 画出小组件(_ demo: DemoScenario, _ scheme: ColorScheme) throws {
@@ -18,14 +20,23 @@ struct WidgetPictureTests {
         try save(MediumUsageView(summary: summary), Self.medium, scheme, "小组件-中号-\(name)")
     }
 
+    @Test(arguments: [DemoScenario.normal, .stale])
+    func 画出锁屏小组件(_ demo: DemoScenario) throws {
+        let state = SavedState(hasAccount: true, usage: demo.usage, status: demo.status, loginState: .open, now: demo.now)
+        let summary = try #require(state.summary)
+        try save(LockScreenUsageView(summary: summary), Self.lockWide, .dark, "锁屏-长方形-\(demo.rawValue)", padding: 4)
+        try save(LockScreenRingView(summary: summary), Self.lockRing, .dark, "锁屏-圆形-\(demo.rawValue)", padding: 4)
+    }
+
     @Test func 画出没登录的小组件() throws {
         let state = SavedState(hasAccount: false, usage: UsageData(), status: FetchStatus(), loginState: .open, now: Date())
         try save(WidgetMessageView(message: state.widgetMessage), Self.small, .light, "小组件-小号-没登录")
     }
 
-    private func save(_ view: some View, _ size: CGSize, _ scheme: ColorScheme, _ name: String) throws {
+    private func save(_ view: some View, _ size: CGSize, _ scheme: ColorScheme, _ name: String,
+                      padding: CGFloat = 16) throws {
         let renderer = ImageRenderer(content: view
-            .padding(16)
+            .padding(padding)
             .frame(width: size.width, height: size.height)
             .background(Color(uiColor: .secondarySystemGroupedBackground))
             .clipShape(RoundedRectangle(cornerRadius: 26))

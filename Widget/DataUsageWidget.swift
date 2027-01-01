@@ -18,7 +18,8 @@ struct DataUsageWidget: Widget {
         }
         .configurationDisplayName("我的流量")
         .description("看本月还剩多少流量。")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .supportedFamilies([.systemSmall, .systemMedium,
+                            .accessoryRectangular, .accessoryCircular, .accessoryInline])
     }
 }
 
@@ -60,7 +61,8 @@ struct UsageProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<UsageEntry>) -> Void) {
         Task {
             let service = AppEnvironment.makeService()
-            _ = await RefreshCoordinator.shared.refreshAutomatically(service)
+            _ = await RefreshCoordinator.shared.refresh(service, .automatic)
+            await AlertSender.sendDue(service, fromWidget: true)
 
             // 多准备一份零点以后的画面，就算系统晚点才刷新，天数和「今天」也不会错。
             let now = Date()
@@ -80,13 +82,19 @@ struct UsageWidgetView: View {
     var body: some View {
         switch entry.content {
         case .usage(let summary):
-            if family == .systemSmall {
-                SmallUsageView(summary: summary)
-            } else {
-                MediumUsageView(summary: summary)
+            switch family {
+            case .systemSmall: SmallUsageView(summary: summary)
+            case .accessoryRectangular: LockScreenUsageView(summary: summary)
+            case .accessoryCircular: LockScreenRingView(summary: summary)
+            case .accessoryInline: Text(summary.lockScreenLine)
+            default: MediumUsageView(summary: summary)
             }
         case .message(let message):
-            WidgetMessageView(message: message)
+            switch family {
+            case .accessoryRectangular, .accessoryInline: Text(message)
+            case .accessoryCircular: Image(systemName: "chart.bar.fill")
+            default: WidgetMessageView(message: message)
+            }
         case .loading:
             WidgetMessageView(message: "正在读取流量")
                 .redacted(reason: .placeholder)

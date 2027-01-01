@@ -106,6 +106,12 @@ jobs:
               echo "::error::正式版里混进了模拟数据：$binary"; exit 1
             fi
           done
+          # 没有这份说明，小组件上的刷新按钮点了不会有反应。
+          for bundle in "$app" "$widget"; do
+            if ! grep -q RefreshUsageIntent "$bundle/Metadata.appintents/extract.actionsdata"; then
+              echo "::error::刷新按钮没有打包进去：$bundle"; exit 1
+            fi
+          done
           mkdir -p package/Payload
           ditto "$app" package/Payload/MyDataUsage.app
           (cd package && zip -qry MyDataUsage.ipa Payload)

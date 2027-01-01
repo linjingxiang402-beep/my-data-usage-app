@@ -7,6 +7,8 @@ import WidgetKit
 final class HomeModel {
     private(set) var state: SavedState
     private(set) var isBusy = false
+    /// 流量提醒的开关。
+    private(set) var alertsOn = false
 
     /// 只有截图用的模拟模式才是 nil，这时不联网、不碰钥匙串。
     private let service: RefreshService?
@@ -23,6 +25,7 @@ final class HomeModel {
         let service = AppEnvironment.makeService()
         self.service = service
         state = AppEnvironment.loadState(service)
+        alertsOn = (try? service.store.loadAlerts().isOn) ?? false
     }
 
     var isDemo: Bool { service == nil }
@@ -32,7 +35,29 @@ final class HomeModel {
         guard let service, !isBusy else { return }
         state = AppEnvironment.loadState(service)
         guard state.hasAccount else { return }
-        await run { await RefreshCoordinator.shared.refreshAutomatically($0) }
+        await run { await RefreshCoordinator.shared.refresh($0, .automatic) }
+        // 用户可能在 iPhone 的设置里把通知关掉了，开关要和实际情况一致。
+        let isOn = (try? service.store.loadAlerts().isOn) ?? false
+        alertsOn = isOn ? await AlertSender.isAllowed() : false
+    }
+
+    /// 返回 false 表示没能打开，多半是 iPhone 的设置里不允许通知。
+    func setAlerts(_ isOn: Bool) async -> Bool {
+        guard let service else { return true }
+        alertsOn = isOn
+        if isOn, !(await AlertSender.askPermission()) {
+            alertsOn = false
+            return false
+        }
+        do {
+            try service.store.changeAlerts { $0.turn(on: isOn) }
+        } catch {
+            alertsOn = !isOn
+            return false
+        }
+        // 让小组件马上刷新一次，试发一条提醒。
+        if isOn { WidgetCenter.shared.reloadAllTimelines() }
+        return true
     }
 
     func refresh() async {
@@ -97,6 +122,7 @@ final class HomeModel {
         guard let service else { return true }
         let cleared = (try? service.clearEverything()) != nil
         state = AppEnvironment.loadState(service)
+        alertsOn = (try? service.store.loadAlerts().isOn) ?? false
         WidgetCenter.shared.reloadAllTimelines()
         return cleared
     }
@@ -110,6 +136,7 @@ final class HomeModel {
         state = AppEnvironment.loadState(service)
         if case .failed(let report) = outcome { state.report = report }
         if outcome != .skipped { WidgetCenter.shared.reloadAllTimelines() }
+        await AlertSender.sendDue(service, fromWidget: false)
         return outcome
     }
 }

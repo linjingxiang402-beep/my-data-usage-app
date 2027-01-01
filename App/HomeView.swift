@@ -14,6 +14,7 @@ struct HomeView: View {
     @State private var sheet: Sheet?
     @State private var asksToClear = false
     @State private var clearFailed = false
+    @State private var alertsFailed = false
 
     var body: some View {
         ScrollView {
@@ -25,9 +26,15 @@ struct HomeView: View {
                 if let summary = model.state.summary {
                     RemainingCard(summary: summary)
                     tiles(summary)
+                    if let outlook = summary.outlook {
+                        OutlookCard(outlook: outlook)
+                    }
                     WeekCard(summary: summary)
                 } else {
                     emptyCard
+                }
+                if model.state.hasAccount {
+                    alertCard
                 }
                 buttons
                     .padding(.top, 8)
@@ -45,12 +52,18 @@ struct HomeView: View {
             #endif
             }
         }
+        .alert("提醒没有打开", isPresented: $alertsFailed) {
+            Button("好") {}
+        } message: {
+            Text("请到 iPhone 的「设置」→「通知」→「我的流量」里允许通知，再回来打开这个开关。")
+        }
         .alert("没有清除干净", isPresented: $clearFailed) {
             Button("好") {}
         } message: {
             Text("请再试一次。还是不行的话，重启手机后再清除。")
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .background { BackgroundRefresh.schedule() }
             guard phase == .active else { return }
             Task { await model.appear() }
         }
@@ -87,6 +100,21 @@ struct HomeView: View {
             Tile(title: "重置还有", value: "\(summary.daysUntilReset) 天")
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var alertCard: some View {
+        Toggle(isOn: Binding(get: { model.alertsOn },
+                             set: { isOn in Task { alertsFailed = !(await model.setAlerts(isOn)) } })) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("流量提醒")
+                    .font(.headline)
+                Text("剩下不到一成，或者今天用得特别多时，发通知告诉你。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .tint(Theme.blue)
+        .card()
     }
 
     private var emptyCard: some View {
@@ -209,6 +237,28 @@ private struct Tile: View {
         .minimumScaleFactor(0.6)
         .card(padding: 14)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// 照现在的用法够不够用到月底。
+private struct OutlookCard: View {
+    let outlook: UsageSummary.Outlook
+
+    var body: some View {
+        Label {
+            Text(outlook.text)
+        } icon: {
+            switch outlook {
+            case .enough:
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            case .runsOut:
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            case .needsDays:
+                Image(systemName: "clock").foregroundStyle(.secondary)
+            }
+        }
+        .font(.subheadline)
+        .card(padding: 14)
     }
 }
 

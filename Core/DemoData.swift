@@ -41,7 +41,9 @@ enum DemoScenario: String, CaseIterable {
         }
 
         if self == .low {
-            read(28, 23, 30, usedGB: 94.73)
+            for day in 24...28 {
+                read(day, 23, 30, usedGB: 94.73 - Double(28 - day) * 2.5)
+            }
             read(29, 9, 20, usedGB: 94.73)
             return usage
         }

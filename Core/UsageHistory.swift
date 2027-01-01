@@ -40,9 +40,36 @@ struct UsageHistory: Codable, Equatable, Sendable {
             days.append(Day(day: today, usedMB: 0, countedFrom: reading.takenAt,
                             counterMB: reading.usedMB, lastReadingAt: reading.takenAt))
         }
+        settleNewMonth(reading, calendar: calendar)
         if days.count > Self.keptDays {
             days.removeFirst(days.count - Self.keptDays)
         }
+    }
+
+    /// 运营商在 1 号零点过后才把累计数清零。清零之前增加的那点，记在上个月的账上，
+    /// 所以这个月每天加起来不会超过本月累计。多出来的还给上个月最后一天。
+    private mutating func settleNewMonth(_ reading: UsageReading, calendar: BillingCalendar) {
+        let today = calendar.dayKey(reading.takenAt)
+        guard calendar.dayOfMonth(reading.takenAt) <= 3,
+              let first = days.firstIndex(where: { $0.day.prefix(7) == today.prefix(7) }) else { return }
+        var excess = days[first...].reduce(0) { $0 + $1.usedMB } - reading.usedMB
+        guard excess > 0 else { return }
+
+        let lastOfMonth = calendar.dayKey(calendar.day(-calendar.dayOfMonth(reading.takenAt), from: reading.takenAt))
+        for index in first..<days.count where excess > 0 {
+            let moved = min(excess, days[index].usedMB)
+            days[index].usedMB -= moved
+            excess -= moved
+            if first > 0, days[first - 1].day == lastOfMonth { days[first - 1].usedMB += moved }
+        }
+    }
+
+    /// 已经是 1 号了，但累计数还是接着上个月的，没有清零。
+    func isWaitingForReset(_ reading: UsageReading, calendar: BillingCalendar) -> Bool {
+        guard calendar.dayOfMonth(reading.takenAt) == 1,
+              let yesterday = self[calendar.dayKey(calendar.day(-1, from: reading.takenAt))] else { return false }
+        // 上个月用得很少的话，光看数字分不出来，就当作已经清零。
+        return yesterday.counterMB >= 1024 && reading.usedMB >= yesterday.counterMB
     }
 
     private static func increase(from last: Day, to reading: UsageReading, calendar: BillingCalendar) -> Double {

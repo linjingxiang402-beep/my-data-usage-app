@@ -8,7 +8,10 @@ struct RefreshService: Sendable {
     enum Trigger: Sendable {
         /// 小组件定时刷新，或 App 打开时顺便刷新。
         case automatic
-        /// 用户自己点了「刷新」。
+        /// 用户点了小组件上的刷新按钮：马上读。
+        /// 登录已经停下时，这里看不到原因，所以不再试，要到 App 里处理。
+        case widgetButton
+        /// 用户在 App 里点了「刷新」。
         case manual
     }
 
@@ -118,6 +121,7 @@ struct RefreshService: Sendable {
             let previous = try vault.loadCredentials()
             if previous?.phone != credentials.phone || previous?.email != credentials.email {
                 try store.saveUsage(UsageData())
+                try store.changeAlerts { $0.forgetSent() }
             }
             try vault.saveCredentials(credentials)
             try vault.saveSession(session)
@@ -304,15 +308,19 @@ struct RefreshService: Sendable {
     }
 }
 
-/// 同一个程序里同时来的自动刷新只做一次（小号和中号小组件经常一起刷新）。
+/// 同一个程序里同时来的刷新只做一次（小号和中号小组件经常一起刷新，按钮也可能连点）。
 actor RefreshCoordinator {
     static let shared = RefreshCoordinator()
 
     private var running: Task<RefreshService.Outcome, Never>?
 
-    func refreshAutomatically(_ service: RefreshService) async -> RefreshService.Outcome {
-        if let running { return await running.value }
-        let task = Task { await service.refresh(.automatic) }
+    func refresh(_ service: RefreshService, _ trigger: RefreshService.Trigger) async -> RefreshService.Outcome {
+        if let running {
+            let outcome = await running.value
+            // 自动刷新可能因为刚读过而跳过，用户点了按钮就要真的去读。
+            if trigger == .automatic || outcome != .skipped { return outcome }
+        }
+        let task = Task { await service.refresh(trigger) }
         running = task
         let outcome = await task.value
         running = nil

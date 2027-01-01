@@ -83,6 +83,7 @@ struct SharedStore: Sendable {
         case usage = "usage.json"
         case status = "status.json"
         case loginGuard = "login-guard.json"
+        case alerts = "alerts.json"
     }
 
     func loadUsage() throws -> UsageData { try load(.usage) ?? UsageData() }
@@ -100,6 +101,14 @@ struct SharedStore: Sendable {
     }
 
     func saveGuard(_ loginGuard: LoginGuard) throws { try save(loginGuard, as: .loginGuard) }
+
+    func loadAlerts() throws -> AlertSettings { try load(.alerts) ?? AlertSettings() }
+
+    func changeAlerts(_ change: (inout AlertSettings) -> Void) throws {
+        var settings = try loadAlerts()
+        change(&settings)
+        try save(settings, as: .alerts)
+    }
 
     func clear() throws {
         for item in Item.allCases { try storage.delete(item.rawValue) }

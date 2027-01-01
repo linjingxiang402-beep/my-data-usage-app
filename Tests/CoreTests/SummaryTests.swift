@@ -57,6 +57,41 @@ private func history(_ readings: [(Double, Date)]) -> UsageHistory {
         #expect(history([(20000, at(12, 31, 23)), (300, at(1, 1, 9, year: 2027))])["2027-01-01"]?.usedMB == 300)
     }
 
+    @Test func 一号清零前增加的算在上个月() {
+        // 真机上遇到过：本月一共 528 MB，「今天」却写成 665 MB。
+        let before: [(Double, Date)] = [(19000, at(12, 31, 9)), (20000, at(12, 31, 23)), (20137, at(1, 1, 0, 20, year: 2027))]
+        let h = history(before + [(528, at(1, 1, 13, 38, year: 2027))])
+        #expect(h["2027-01-01"]?.usedMB == 528)
+        #expect(h["2026-12-31"]?.usedMB == 1137)
+        // 第二天才读到清零，或者旧版本已经记错了，也能改回来。
+        let late = history(before + [(528, at(1, 1, 13, 38, year: 2027)), (900, at(1, 2, 10, year: 2027))])
+        #expect(late.days.map(\.usedMB) == [1137, 528, 372])
+        // 没有上个月的记录时，多出来的就不要了。
+        #expect(history([(20000, at(1, 1, 0, 10)), (20100, at(1, 1, 1)), (50, at(1, 1, 9))]).days.map(\.usedMB) == [50])
+    }
+
+    @Test func 旧版本记错的一号会改回来() throws {
+        let old = Data(#"""
+        {"days":[{"day":"2026-12-31","usedMB":1000,"counterMB":20000,"lastReadingAt":0},
+                 {"day":"2027-01-01","usedMB":665,"counterMB":528,"lastReadingAt":0}]}
+        """#.utf8)
+        var h = try JSONDecoder().decode(UsageHistory.self, from: old)
+        h.record(reading(600, at(1, 1, 15, year: 2027)), calendar: calendar)
+        #expect(h.days.map(\.usedMB) == [1137, 600])
+    }
+
+    @Test func 认得出一号还没清零() {
+        let h = history([(20000, at(12, 31, 23))])
+        func waiting(_ used: Double, _ date: Date, _ history: UsageHistory = h) -> Bool {
+            history.isWaitingForReset(reading(used, date), calendar: calendar)
+        }
+        #expect(waiting(20137, at(1, 1, 0, 20, year: 2027)))
+        #expect(!waiting(528, at(1, 1, 13, year: 2027)))
+        #expect(!waiting(20137, at(1, 2, 9, year: 2027)))
+        #expect(!waiting(700, at(1, 1, 9, year: 2027), history([(500, at(12, 31, 23))])))
+        #expect(!waiting(20137, at(1, 1, 9, year: 2027), UsageHistory()))
+    }
+
     @Test func 运营商小修正不会算成用量() {
         #expect(history([(5000, at(1, 14, 8)), (4990, at(1, 14, 9)), (5090, at(1, 14, 10))])["2026-01-14"]?.usedMB == 100)
         #expect(history([(5000, at(2, 2, 8)), (4990, at(2, 2, 9))])["2026-02-02"]?.usedMB == 0)
@@ -128,10 +163,44 @@ private func history(_ readings: [(Double, Date)]) -> UsageHistory {
                 .parts.map { "\($0.title) \($0.text)" }
         }
         let gift = UsageParts(plan: .init(totalMB: 2048), other: .init(totalMB: 1024, usedMB: 512))
-        #expect(lines(gift) == ["上月留下 没有", "本月套餐 还剩 2.00 GB，共 2 GB", "其他流量包 还剩 512 MB，共 1 GB"])
+        #expect(lines(gift) == ["上月留下 目前没有", "本月套餐 还剩 2.00 GB，共 2 GB", "其他流量包 还剩 512 MB，共 1 GB"])
         #expect(lines(nil).isEmpty)
         // 还没读到新月份的数据时，「上月」「本月」会说错，不显示。
         #expect(lines(gift, now: at(2, 1)).isEmpty)
+    }
+
+    @Test func 估算够不够用到月底() throws {
+        func outlook(_ perDay: Double, days: Int, remaining: Double = 50000) throws -> UsageSummary.Outlook? {
+            // 第一天不完整，之后每天固定用量；今天是 1 月 14 日中午。
+            var readings = (0...days).map { (Double($0) * perDay, calendar.day($0 - days - 1, from: at(1, 14))) }
+            readings.append((Double(days) * perDay, at(1, 14)))
+            let used = Double(days) * perDay
+            let usage = UsageData(reading: UsageReading(totalMB: used + remaining, usedMB: used, takenAt: at(1, 14)),
+                                  history: history(readings))
+            return try #require(UsageSummary(usage: usage, lastFetchFailed: false, now: at(1, 14), clock: madrid)).outlook
+        }
+        #expect(try outlook(1000, days: 0) == .needsDays(3))
+        #expect(try outlook(1000, days: 2) == .needsDays(1))
+        #expect(try outlook(1000, days: 3) == .enough)
+        #expect(try outlook(0, days: 5) == .enough)
+        #expect(try outlook(5000, days: 5) == .runsOut(" 1月24日 "))
+        #expect(try outlook(5000, days: 5, remaining: 1000) == .runsOut("今天"))
+        #expect(try outlook(5000, days: 5, remaining: 0) == nil)
+        // 离重置 17 天半：刚好不够和刚好够。
+        #expect(try outlook(1000, days: 5, remaining: 17400) == .runsOut(" 1月31日 "))
+        #expect(try outlook(1000, days: 5, remaining: 17600) == .enough)
+        #expect(UsageSummary.Outlook.runsOut("今天").text == "照最近几天的用法，大概今天就用完了。")
+        #expect(summary(.normal)?.outlook == .enough)
+        #expect(summary(.stale)?.outlook == nil)
+    }
+
+    @Test func 一号还没清零时_不当成这个月的() throws {
+        let now = at(2, 1, 0, 20)
+        let usage = UsageData(reading: reading(50100, now), history: history([(50000, at(1, 31, 23)), (50100, now)]))
+        let s = try #require(UsageSummary(usage: usage, lastFetchFailed: false, now: now, clock: madrid))
+        #expect(s.isFromEarlierMonth)
+        #expect(s.perDay == "–")
+        #expect(s.outlook == nil)
     }
 
     @Test func 旧版本存的数据还能读() throws {
@@ -184,6 +253,99 @@ private func history(_ readings: [(Double, Date)]) -> UsageHistory {
         let s = try #require(UsageSummary(usage: usage, lastFetchFailed: false, now: at(1, 14, 15), clock: madrid))
         #expect(s.todayNote == "今天从 14:20 才开始记，之前用掉的没算进去。")
         #expect(s.today == "0 MB")
+    }
+}
+
+@Suite struct AlertTests {
+    private func usage(remaining: Double, today: Double, _ date: Date = at(1, 14, 20)) -> UsageData {
+        let start = 1000.0, used = start + today
+        let first = UsageReading(totalMB: used + remaining, usedMB: start, takenAt: calendar.day(-1, from: date))
+        let last = UsageReading(totalMB: used + remaining, usedMB: used, takenAt: date)
+        var data = UsageData(reading: last)
+        data.history.record(first, calendar: calendar)
+        data.history.record(last, calendar: calendar)
+        return data
+    }
+
+    private func settings(_ sent: [String] = []) -> AlertSettings {
+        var settings = AlertSettings(isOn: true)
+        for id in sent { settings.markSent(UsageAlert(id: id, title: "", body: "")) }
+        return settings
+    }
+
+    private func ids(_ usage: UsageData, sent: [String] = [], now: Date = at(1, 14, 20)) -> [String] {
+        UsageAlert.due(usage, settings: settings(sent), now: now).map(\.id)
+    }
+
+    @Test func 快用完时提醒_每月一次() {
+        let low = usage(remaining: 100, today: 10)
+        #expect(ids(low) == ["low-2026-01"])
+        #expect(ids(low, sent: ["low-2026-01"]).isEmpty)
+        #expect(ids(low, sent: ["low-2025-12"]) == ["low-2026-01"])
+        #expect(UsageAlert.due(low, settings: settings(), now: at(1, 14, 20)).first?.body == "本月还剩 100 MB，离重置还有 18 天。")
+        #expect(ids(usage(remaining: 50000, today: 10)).isEmpty)
+    }
+
+    @Test func 今天用得特别多时提醒_每天一次() {
+        // 每天平均 3000 MB（18 天），今天用了 6000。
+        let heavy = usage(remaining: 48000, today: 6000)
+        #expect(ids(heavy) == ["heavy-2026-01-14"])
+        #expect(ids(heavy, sent: ["heavy-2026-01-14"]).isEmpty)
+        #expect(ids(usage(remaining: 49000, today: 5000)).isEmpty)
+        // 平均每天只剩很少时，用几百 MB 不用提醒。
+        #expect(ids(usage(remaining: 1800, today: 900)).isEmpty)
+    }
+
+    @Test func 旧数据和月初没清零时不提醒() {
+        #expect(ids(usage(remaining: 100, today: 10), now: at(1, 15, 8)).isEmpty)
+        #expect(ids(UsageData()).isEmpty)
+        let night = at(2, 1, 0, 20)
+        #expect(ids(usage(remaining: 100, today: 200, night), now: night) == ["low-2026-02"])
+        var waiting = UsageData(reading: UsageReading(totalMB: 50000, usedMB: 49900, takenAt: night))
+        waiting.history.record(UsageReading(totalMB: 50000, usedMB: 49800, takenAt: at(1, 31, 23)), calendar: calendar)
+        waiting.history.record(waiting.reading!, calendar: calendar)
+        #expect(ids(waiting, now: night).isEmpty)
+    }
+
+    @Test func 没打开就不提醒_打开后先由小组件试发一条() {
+        let low = usage(remaining: 100, today: 10)
+        #expect(UsageAlert.due(low, settings: AlertSettings(), fromWidget: true, now: at(1, 14, 20)).isEmpty)
+        var on = AlertSettings()
+        on.turn(on: true)
+        #expect(UsageAlert.due(UsageData(), settings: on, now: at(1, 14, 20)).isEmpty)
+        #expect(UsageAlert.due(UsageData(), settings: on, fromWidget: true, now: at(1, 14, 20)) == [.trial])
+        on.markSent(.trial)
+        #expect(UsageAlert.due(UsageData(), settings: on, fromWidget: true, now: at(1, 14, 20)).isEmpty)
+        on.turn(on: false)
+        #expect(!on.isOn && !on.needsTrial)
+    }
+
+    @Test func 每件事只发一次_发不出去下次再发() async throws {
+        let store = temporaryStore()
+        let service = RefreshService(vault: MemoryVault(nil), store: store, api: PepephoneAPI(transport: FakeServer([])),
+                                     now: { at(1, 14, 20) })
+        try store.saveUsage(usage(remaining: 100, today: 10))
+        var sent: [String] = []
+        struct Denied: Error {}
+
+        await service.sendDueAlerts(fromWidget: true) { sent.append($0.id) }
+        #expect(sent.isEmpty)
+        try store.changeAlerts { $0.turn(on: true) }
+        await service.sendDueAlerts(fromWidget: true) { _ in throw Denied() }
+        #expect(try store.loadAlerts().needsTrial)
+        await service.sendDueAlerts(fromWidget: false) { sent.append($0.id) }
+        #expect(sent == ["low-2026-01"])
+        await service.sendDueAlerts(fromWidget: true) { sent.append($0.id) }
+        await service.sendDueAlerts(fromWidget: true) { sent.append($0.id) }
+        #expect(sent == ["low-2026-01", "trial"])
+
+        try store.clear()
+        #expect(try store.loadAlerts() == AlertSettings())
+    }
+
+    @Test func 只记住最近发过的() {
+        let many = settings((0..<15).map(String.init))
+        #expect(many.sent == (5..<15).map(String.init))
     }
 }
 
