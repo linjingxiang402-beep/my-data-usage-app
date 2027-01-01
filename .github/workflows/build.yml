@@ -77,6 +77,8 @@ jobs:
           }
           shot App-浅色 light -demo normal
           shot App-深色 dark -demo normal
+          shot App-浅色-下半 light -demo normal -scroll bottom
+          shot App-深色-下半 dark -demo normal -scroll bottom -chart month
           shot App-快用完 light -demo low
           shot App-读取失败 light -demo failed
           shot App-没登录 light -demo empty

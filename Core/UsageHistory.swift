@@ -13,9 +13,19 @@ struct UsageHistory: Codable, Equatable, Sendable {
         var lastReadingAt: Date
     }
 
+    /// 一个月一共用了多少，就是那个月最后一次读到的累计数。
+    struct Month: Codable, Equatable, Sendable {
+        /// "2026-12"
+        var month: String
+        var usedMB: Double
+    }
+
     static let keptDays = 40
+    static let keptMonths = 12
 
     private(set) var days: [Day] = []
+    /// 旧版本存的数据没有这一项。必须是可选的，不然旧记录会读不出来。
+    private(set) var months: [Month]?
 
     subscript(key: String) -> Day? {
         days.last { $0.day == key }
@@ -41,6 +51,7 @@ struct UsageHistory: Codable, Equatable, Sendable {
                             counterMB: reading.usedMB, lastReadingAt: reading.takenAt))
         }
         settleNewMonth(reading, calendar: calendar)
+        recordMonth(reading, calendar: calendar)
         if days.count > Self.keptDays {
             days.removeFirst(days.count - Self.keptDays)
         }
@@ -62,6 +73,23 @@ struct UsageHistory: Codable, Equatable, Sendable {
             excess -= moved
             if first > 0, days[first - 1].day == lastOfMonth { days[first - 1].usedMB += moved }
         }
+    }
+
+    private mutating func recordMonth(_ reading: UsageReading, calendar: BillingCalendar) {
+        let thisMonth = calendar.monthKey(reading.takenAt)
+        var totals = [String: Double]()
+        // 刚升级上来时，从每天的记录里补出之前的月份。
+        for day in days where months == nil { totals[String(day.day.prefix(7))] = day.counterMB }
+        for month in months ?? [] { totals[month.month] = month.usedMB }
+
+        if isWaitingForReset(reading, calendar: calendar) {
+            totals[thisMonth] = nil
+            totals[calendar.monthKey(calendar.day(-1, from: reading.takenAt))] = reading.usedMB
+        } else {
+            totals[thisMonth] = reading.usedMB
+        }
+        months = totals.filter { $0.key <= thisMonth }.sorted { $0.key < $1.key }.suffix(Self.keptMonths)
+            .map { Month(month: $0.key, usedMB: $0.value) }
     }
 
     /// 已经是 1 号了，但累计数还是接着上个月的，没有清零。

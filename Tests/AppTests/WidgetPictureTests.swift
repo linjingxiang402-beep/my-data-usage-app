@@ -18,6 +18,10 @@ struct WidgetPictureTests {
         let name = "\(demo.rawValue)-\(scheme == .dark ? "深色" : "浅色")"
         try save(SmallUsageView(summary: summary), Self.small, scheme, "小组件-小号-\(name)")
         try save(MediumUsageView(summary: summary), Self.medium, scheme, "小组件-中号-\(name)")
+        for (size, isWide, title) in [(Self.small, false, "小号"), (Self.medium, true, "中号")] {
+            try save(ZStack { WaterBackground(summary: summary); WaterLevelView(summary: summary, isWide: isWide) },
+                     size, scheme, "水位-\(title)-\(name)", padding: 0)
+        }
     }
 
     @Test(arguments: [DemoScenario.normal, .stale])

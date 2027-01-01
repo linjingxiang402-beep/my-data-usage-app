@@ -90,12 +90,14 @@ struct MediumUsageView: View {
 }
 
 /// 小组件右上角的刷新按钮。点别的地方会打开 App。
-private struct RefreshButton: View {
+struct RefreshButton: View {
+    var color = Theme.blue
+
     var body: some View {
         Button(intent: RefreshUsageIntent()) {
             Image(systemName: "arrow.clockwise")
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Theme.blue)
+                .foregroundStyle(color)
                 .widgetAccentable()
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
@@ -117,8 +119,7 @@ struct LockScreenUsageView: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(summary.isFromEarlierMonth ? "上月剩 \(summary.remaining.text)" : "还剩 \(summary.remaining.text)")
                 .font(.system(size: 17, weight: .semibold))
-            Gauge(value: summary.remainingFraction) { EmptyView() }
-                .gaugeStyle(.accessoryLinearCapacity)
+            bar
             Text(summary.isStale ? summary.freshness : "今天 \(summary.today) · \(summary.daysUntilReset) 天后重置")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
@@ -126,6 +127,19 @@ struct LockScreenUsageView: View {
         .lineLimit(1)
         .minimumScaleFactor(0.7)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 锁屏上系统会去掉颜色，所以用深浅来区分。
+    private var bar: some View {
+        GeometryReader { space in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.25))
+                Capsule().fill(Color.primary)
+                    .frame(width: max(6, space.size.width * summary.remainingFraction))
+            }
+        }
+        .frame(height: 6)
+        .accessibilityHidden(true)
     }
 }
 

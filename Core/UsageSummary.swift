@@ -6,23 +6,40 @@ struct UsageSummary: Equatable, Sendable {
         /// 日期，例如 "2026-01-14"。
         let id: String
         let label: String
+        /// 完整的日期，例如「1月14日 周四」。
+        let title: String
         /// nil 表示那天没有记录，不等于 0。
         let usedMB: Double?
-        /// 0...1，相对这 7 天里用得最多的那天。
+        /// 0...1，相对这几天里用得最多的那天。
         let height: Double
 
         var valueText: String { usedMB.map(DataAmount.short) ?? "–" }
+    }
+
+    /// 一个月一共用了多少。
+    struct Month: Equatable, Identifiable, Sendable {
+        /// 例如 "2026-12"。
+        let id: String
+        let label: String
+        let text: String
+        /// 0...1，相对用得最多的那个月。
+        let fraction: Double
+        /// 这个月还没过完。
+        let isCurrent: Bool
     }
 
     /// 总量里的一份，例如「上月留下」。
     struct Part: Equatable, Identifiable, Sendable {
         let title: String
         let text: String
+        /// 这一份还剩几成，0...1。
+        let fraction: Double
 
         var id: String { title }
 
         init(_ title: String, _ part: UsageParts.Part) {
             self.title = title
+            fraction = part.totalMB > 0 ? min(1, part.remainingMB / part.totalMB) : 0
             text = part.totalMB > 0
                 ? "还剩 \(DataAmount(megabytes: part.remainingMB).text)，共 \(DataAmount.total(megabytes: part.totalMB).text)"
                 : "目前没有"
@@ -63,7 +80,12 @@ struct UsageSummary: Equatable, Sendable {
     let daysUntilReset: Int
     /// 数据太旧、估算没有意义时是 nil。
     let outlook: Outlook?
+    /// 最近 7 天。
     let bars: [Bar]
+    /// 这个月从 1 号到最后一天。
+    let monthBars: [Bar]
+    /// 最近半年，旧的在前。
+    let months: [Month]
 
     /// 例如「23:40 更新」或「数据是 1月14日 23:10 的」。
     let freshness: String
@@ -80,6 +102,7 @@ struct UsageSummary: Equatable, Sendable {
 
     /// 剩余不到一成就变红。
     static let lowFraction = 0.1
+    static let shownMonths = 6
     /// 至少有几个完整的天才估算。
     static let outlookDays = 3
 
@@ -114,13 +137,18 @@ struct UsageSummary: Equatable, Sendable {
             "今天从 \(Self.time($0, clock)) 才开始记，之前用掉的没算进去。"
         }
 
-        let week = (-6...0).map { calendar.day($0, from: now) }
-        let amounts = week.map { usage.history[calendar.dayKey($0)]?.usedMB }
-        let highest = amounts.compactMap { $0 }.max() ?? 0
-        bars = zip(week, amounts).map { date, amount in
-            let key = calendar.dayKey(date)
-            return Bar(id: key, label: key == todayKey ? "今天" : calendar.weekdayName(date),
-                       usedMB: amount, height: highest > 0 ? (amount ?? 0) / highest : 0)
+        bars = Self.bars((-6...0).map { calendar.day($0, from: now) }, usage.history, calendar) { date in
+            calendar.dayKey(date) == todayKey ? "今天" : calendar.weekdayName(date)
+        }
+        monthBars = Self.bars(calendar.daysOfMonth(now), usage.history, calendar) { String(calendar.dayOfMonth($0)) }
+
+        let totals = (usage.history.months ?? []).suffix(Self.shownMonths)
+        let most = totals.map(\.usedMB).max() ?? 0
+        months = totals.map { month in
+            Month(id: month.month, label: "\(Int(month.month.suffix(2)) ?? 0)月",
+                  text: DataAmount(megabytes: month.usedMB).text,
+                  fraction: most > 0 ? month.usedMB / most : 0,
+                  isCurrent: month.month == calendar.monthKey(now))
         }
 
         outlook = isFromEarlierMonth || calendar.dayKey(reading.takenAt) != todayKey
@@ -131,6 +159,18 @@ struct UsageSummary: Equatable, Sendable {
         freshness = isStale
             ? "数据是 \(Self.dateAndTime(reading.takenAt, clock)) 的"
             : "\(Self.time(reading.takenAt, clock)) 更新"
+    }
+
+    private static func bars(_ dates: [Date], _ history: UsageHistory, _ calendar: BillingCalendar,
+                             label: (Date) -> String) -> [Bar] {
+        let amounts = dates.map { history[calendar.dayKey($0)]?.usedMB }
+        let highest = amounts.compactMap { $0 }.max() ?? 0
+        return zip(dates, amounts).map { date, amount in
+            let parts = calendar.calendar.dateComponents([.month, .day], from: date)
+            return Bar(id: calendar.dayKey(date), label: label(date),
+                       title: "\(parts.month ?? 0)月\(parts.day ?? 0)日 \(calendar.weekdayName(date))",
+                       usedMB: amount, height: highest > 0 ? (amount ?? 0) / highest : 0)
+        }
     }
 
     private static func outlook(_ reading: UsageReading, _ history: UsageHistory, now: Date,

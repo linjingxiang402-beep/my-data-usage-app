@@ -16,6 +16,15 @@ struct BillingCalendar: Sendable {
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
+    /// 例如 "2026-01"。
+    func monthKey(_ date: Date) -> String { String(dayKey(date).prefix(7)) }
+
+    /// 这个月的每一天。
+    func daysOfMonth(_ date: Date) -> [Date] {
+        let count = calendar.range(of: .day, in: .month, for: date)?.count ?? 30
+        return (1...count).map { day($0 - dayOfMonth(date), from: date) }
+    }
+
     func day(_ offset: Int, from date: Date) -> Date {
         // 从中午开始加减，避开夏令时切换的那一小时。
         let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: date) ?? date

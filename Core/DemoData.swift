@@ -40,6 +40,12 @@ enum DemoScenario: String, CaseIterable {
             usage.history.record(reading, calendar: Self.calendar)
         }
 
+        // 前两个月的总用量。
+        for (month, usedGB) in [(-1, 62.3), (0, 88.1)] {
+            usage.history.record(UsageReading(totalMB: 100 * 1024, usedMB: usedGB * 1024, takenAt: Self.calendar.calendar.date(
+                from: DateComponents(year: 2026, month: 12 + month, day: 20, hour: 22))!), calendar: Self.calendar)
+        }
+
         if self == .low {
             for day in 24...28 {
                 read(day, 23, 30, usedGB: 94.73 - Double(28 - day) * 2.5)

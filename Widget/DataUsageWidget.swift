@@ -5,6 +5,7 @@ import WidgetKit
 struct DataUsageWidgetBundle: WidgetBundle {
     var body: some Widget {
         DataUsageWidget()
+        WaterLevelWidget()
     }
 }
 
@@ -20,6 +21,37 @@ struct DataUsageWidget: Widget {
         .description("看本月还剩多少流量。")
         .supportedFamilies([.systemSmall, .systemMedium,
                             .accessoryRectangular, .accessoryCircular, .accessoryInline])
+    }
+}
+
+/// 整个小组件就是一缸水，剩得越少水位越低。
+struct WaterLevelWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "WaterLevelWidget", provider: UsageProvider()) { entry in
+            WaterLevelWidgetView(entry: entry)
+        }
+        .configurationDisplayName("流量水位")
+        .description("剩得越少，水位越低。")
+        .supportedFamilies([.systemSmall, .systemMedium])
+        // 水要铺满整个小组件，边距由画面自己留。
+        .contentMarginsDisabled()
+    }
+}
+
+private struct WaterLevelWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: UsageEntry
+
+    var body: some View {
+        switch entry.content {
+        case .usage(let summary):
+            WaterLevelView(summary: summary, isWide: family == .systemMedium)
+                .containerBackground(for: .widget) { WaterBackground(summary: summary) }
+        case .message, .loading:
+            UsageWidgetView(entry: entry)
+                .padding(16)
+                .containerBackground(for: .widget) { Color(uiColor: .secondarySystemGroupedBackground) }
+        }
     }
 }
 

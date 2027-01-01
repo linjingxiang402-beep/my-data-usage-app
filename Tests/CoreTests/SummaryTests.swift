@@ -80,6 +80,28 @@ private func history(_ readings: [(Double, Date)]) -> UsageHistory {
         #expect(h.days.map(\.usedMB) == [1137, 600])
     }
 
+    @Test func 记下每个月一共用了多少() throws {
+        let h = history([(20000, at(12, 31, 23)), (20137, at(1, 1, 0, 20, year: 2027)), (528, at(1, 1, 13, year: 2027)),
+                         (900, at(1, 2, 10, year: 2027))])
+        #expect(h.months == [.init(month: "2026-12", usedMB: 20137), .init(month: "2027-01", usedMB: 900)])
+        // 只保留一年。
+        let long = history((0..<14).map { (Double($0), calendar.calendar.date(byAdding: .month, value: $0, to: at(1, 15))!) })
+        #expect(long.months?.count == 12)
+        #expect(long.months?.last == .init(month: "2027-02", usedMB: 13))
+    }
+
+    @Test func 升级上来时补出之前的月份() throws {
+        let old = Data(#"""
+        {"days":[{"day":"2026-12-31","usedMB":1137,"counterMB":20000,"lastReadingAt":0},
+                 {"day":"2027-01-01","usedMB":556,"counterMB":556,"lastReadingAt":0}]}
+        """#.utf8)
+        var h = try JSONDecoder().decode(UsageHistory.self, from: old)
+        #expect(h.days.count == 2 && h.months == nil)
+        h.record(reading(600, at(1, 1, 15, year: 2027)), calendar: calendar)
+        #expect(h.months == [.init(month: "2026-12", usedMB: 20000), .init(month: "2027-01", usedMB: 600)])
+        #expect(try JSONDecoder().decode(UsageHistory.self, from: JSONEncoder().encode(h)) == h)
+    }
+
     @Test func 认得出一号还没清零() {
         let h = history([(20000, at(12, 31, 23))])
         func waiting(_ used: Double, _ date: Date, _ history: UsageHistory = h) -> Bool {
@@ -208,6 +230,22 @@ private func history(_ readings: [(Double, Date)]) -> UsageHistory {
         let usage = try JSONDecoder().decode(UsageData.self, from: old)
         #expect(usage.reading?.totalMB == 1024)
         #expect(usage.reading?.parts == nil)
+    }
+
+    @Test func 本月图表和每月对比() throws {
+        let s = try #require(summary(.normal))
+        #expect(s.monthBars.count == 31)
+        #expect(s.monthBars.first?.id == "2027-01-01")
+        #expect(s.monthBars[13].title == "1月14日 周四")
+        #expect(s.monthBars[13].height == 1)
+        #expect(s.monthBars[14].usedMB == nil)
+        #expect(s.bars.last?.title == "1月14日 周四")
+        #expect(s.months.map(\.label) == ["11月", "12月", "1月"])
+        #expect(s.months.map(\.text) == ["62.3 GB", "88.1 GB", "19.6 GB"])
+        #expect(s.months.map(\.isCurrent) == [false, false, true])
+        #expect(s.months[1].fraction == 1)
+        #expect(s.parts.map { ($0.fraction * 100).rounded() } == [35, 100])
+        #expect(calendar.daysOfMonth(at(2, 28)).map(calendar.dayKey).last == "2026-02-28")
     }
 
     @Test func 快用完时变红() throws {

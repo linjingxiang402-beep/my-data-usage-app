@@ -7,6 +7,8 @@ import WidgetKit
 final class HomeModel {
     private(set) var state: SavedState
     private(set) var isBusy = false
+    /// 手动刷新成功了几次，用来触发震动。
+    private(set) var refreshCount = 0
     /// 流量提醒的开关。
     private(set) var alertsOn = false
 
@@ -61,7 +63,7 @@ final class HomeModel {
     }
 
     func refresh() async {
-        await run { await $0.refresh(.manual) }
+        if await run({ await $0.refresh(.manual) }) == .updated { refreshCount += 1 }
     }
 
     enum LoginResult {
