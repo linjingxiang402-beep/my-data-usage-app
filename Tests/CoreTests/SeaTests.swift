@@ -53,6 +53,15 @@ import Testing
         }
     }
 
+    @Test func 水漫上来也不盖住标题() {
+        for level in [222.0, 256, 392] {
+            #expect(level - WaterSurface.shownLift(WaterSurface.highest, level: level) > 126)
+            #expect(WaterSurface.shownLift(-40, level: level) == -40)
+        }
+        #expect(WaterSurface.shownLift(WaterSurface.highest, level: 256) > 90)
+        #expect(WaterSurface.shownLift(100, level: -46) == 100)
+    }
+
     @Test func 手机往上一提_水先往下掉再荡回来() {
         var water = WaterSurface()
         for _ in 0..<9 { water.step(1 / 60, toward: 0, push: 0.4) }

@@ -49,6 +49,14 @@ struct WaterSurface: Equatable, Sendable {
         return limit * tanh(lean * 270 / limit)
     }
 
+    /// 海面平时离屏幕顶上 level 点时，最后真正升多高：快碰到标题就越升越慢，不会盖住它。
+    /// 整个屏幕都在水下时没有标题要让，想升多高都行。
+    static func shownLift(_ lift: Double, level: Double) -> Double {
+        let room = level - 126
+        guard lift > 0, room > 0 else { return lift }
+        return room * tanh(lift / room)
+    }
+
     /// 停了一阵再回来时，拿手机的角度可能变了，重新认一次。
     mutating func forgetUsualLean() { usualLean = nil }
 

@@ -210,14 +210,16 @@ final class Sea: NSObject, MTKViewDelegate {
         // 屏幕的画布最后才要，拿得越晚越流畅。
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+        let level = surface ?? target
+        let lift = WaterSurface.shownLift(water.lift, level: Double(level))
         var input = SeaInput(size: SIMD2(Float(size.width), Float(size.height)),
                              scale: Float(view.drawableSize.width / size.width),
                              time: Float(water.time),
-                             surface: Float((surface ?? target) - scroll - CGFloat(water.lift + water.swell)),
+                             surface: Float(level - scroll - CGFloat(lift + water.swell)),
                              tilt: Float(water.angle),
                              night: night ?? nightTarget,
                              low: isLow ? 1 : 0,
-                             eye: Float(water.lift))
+                             eye: Float(lift))
         let ripples = water.ripples.map { Float($0) }
         encoder.setRenderPipelineState(tools.seaStep)
         encoder.setFragmentBytes(&input, length: MemoryLayout<SeaInput>.stride, index: 0)
