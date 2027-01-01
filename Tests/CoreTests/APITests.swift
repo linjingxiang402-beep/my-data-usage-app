@@ -192,6 +192,66 @@ private func failure(_ body: () async throws -> Void) async -> FetchReport? {
         }
     }
 
+    /// 数字来自开源项目 ha-pepephone 的示例回应：套餐 4096，上月留下 197，旧的先扣完。
+    private func usage(national: String = #"{"total":4293,"consumed":1588.89}"#, rlah: Double = 0,
+                       plan: String = #"{"total":4096,"consumed":1391.89}"#, planRoaming: Double = 0,
+                       bundles: String? = gm) throws -> UsageReading {
+        let list = bundles.map { #","bundles":\#($0)"# } ?? ""
+        let body = #"""
+        {"data":{"national":\#(national),"rlah":{"total":4293,"consumed":\#(rlah)},"flatNational":\#(plan),
+         "flatRlah":{"total":4096,"consumed":\#(planRoaming)}\#(list)}}
+        """#
+        return try PepephoneAPI.readConsumption(#require(JSONValue.parse(Data(body.utf8))), now: at(1, 14)).0
+    }
+
+    private static let gm = #"[{"type":"GM","dataTotal":197,"consumptionNational":197,"consumptionRlah":0}]"#
+
+    @Test func 分清上月留下和本月套餐_加起来等于总量() throws {
+        let reading = try usage()
+        let parts = try #require(reading.parts)
+        #expect(parts.carried == .init(totalMB: 197, usedMB: 197))
+        #expect(parts.plan == .init(totalMB: 4096, usedMB: 1391.89))
+        #expect(parts.other == .init())
+        #expect(reading.totalMB == parts.carried.totalMB + parts.plan.totalMB)
+    }
+
+    @Test func 没有上月留下的和有其他流量包() throws {
+        let none = try usage(national: #"{"total":4096,"consumed":1391.89}"#, bundles: "[]")
+        #expect(none.parts?.carried == .init())
+        #expect(none.parts?.plan.totalMB == 4096)
+
+        let gift = #"[{"type":"GM","dataTotal":197,"consumptionNational":197,"consumptionRlah":0},{"type":"PV","dataTotal":1024,"consumptionNational":0,"consumptionRlah":0}]"#
+        let more = try usage(national: #"{"total":5317,"consumed":1588.89}"#, bundles: gift)
+        #expect(more.parts?.carried.totalMB == 197)
+        #expect(more.parts?.other == .init(totalMB: 1024, usedMB: 0))
+    }
+
+    @Test func 在欧盟漫游用掉的也算进去() throws {
+        let roaming = #"[{"type":"GM","dataTotal":197,"consumptionNational":97,"consumptionRlah":100}]"#
+        let reading = try usage(national: #"{"total":4293,"consumed":1488.89}"#, rlah: 150, planRoaming: 50, bundles: roaming)
+        #expect(reading.usedMB == 1638.89)
+        #expect(reading.parts?.carried.usedMB == 197)
+        #expect(reading.parts?.plan.usedMB == 1441.89)
+    }
+
+    @Test func 分不清时只给总量() throws {
+        let unclear: [UsageReading] = try [
+            usage(bundles: nil), usage(bundles: "null"), usage(bundles: "{}"),
+            // 上月那份没算进总量，或者已用对不上。
+            usage(national: #"{"total":4096,"consumed":1588.89}"#), usage(national: #"{"total":4293,"consumed":900}"#),
+            usage(plan: "{}"), usage(plan: #"{"total":-1,"consumed":0}"#),
+            usage(bundles: #"[{"dataTotal":197,"consumptionNational":197,"consumptionRlah":0}]"#),
+            usage(bundles: #"[{"type":"GM","dataTotal":197}]"#),
+            // 一份用掉的比它自己还多。
+            usage(plan: #"{"total":4096,"consumed":1088.89}"#,
+                  bundles: #"[{"type":"GM","dataTotal":197,"consumptionNational":500,"consumptionRlah":0}]"#),
+        ]
+        for reading in unclear {
+            #expect(reading.parts == nil)
+            #expect(reading.totalMB > 0)
+        }
+    }
+
     @Test func 登录回应里没有凭证() async {
         let api = PepephoneAPI(transport: FakeServer([.reply(200, #"{"otpRequired":true,"channel":"SMS"}"#)]))
         let report = await failure { _ = try await api.logIn(someone) }

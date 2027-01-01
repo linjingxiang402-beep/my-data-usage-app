@@ -116,6 +116,31 @@ private func history(_ readings: [(Double, Date)]) -> UsageHistory {
         #expect(s.bars.last?.height == 1)
     }
 
+    @Test func 分开显示上月留下和本月套餐() throws {
+        let s = try #require(summary(.normal))
+        #expect(s.parts.map(\.title) == ["上月留下", "本月套餐"])
+        #expect(s.parts.map(\.text) == ["还剩 10.4 GB，共 30 GB", "还剩 70.0 GB，共 70 GB"])
+        #expect(s.hasCarriedOver)
+
+        func lines(_ parts: UsageParts?, now: Date = at(1, 14)) -> [String] {
+            let reading = UsageReading(totalMB: 102400, usedMB: 0, takenAt: at(1, 14), parts: parts)
+            return UsageSummary(usage: UsageData(reading: reading), lastFetchFailed: false, now: now)!
+                .parts.map { "\($0.title) \($0.text)" }
+        }
+        let gift = UsageParts(plan: .init(totalMB: 2048), other: .init(totalMB: 1024, usedMB: 512))
+        #expect(lines(gift) == ["上月留下 没有", "本月套餐 还剩 2.00 GB，共 2 GB", "其他流量包 还剩 512 MB，共 1 GB"])
+        #expect(lines(nil).isEmpty)
+        // 还没读到新月份的数据时，「上月」「本月」会说错，不显示。
+        #expect(lines(gift, now: at(2, 1)).isEmpty)
+    }
+
+    @Test func 旧版本存的数据还能读() throws {
+        let old = Data(#"{"reading":{"totalMB":1024,"usedMB":1,"takenAt":0},"history":{"days":[]}}"#.utf8)
+        let usage = try JSONDecoder().decode(UsageData.self, from: old)
+        #expect(usage.reading?.totalMB == 1024)
+        #expect(usage.reading?.parts == nil)
+    }
+
     @Test func 快用完时变红() throws {
         let s = try #require(summary(.low))
         #expect(s.remaining.text == "5.27 GB")

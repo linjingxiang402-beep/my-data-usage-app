@@ -163,8 +163,33 @@ private struct RemainingCard: View {
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)
+            if !summary.parts.isEmpty {
+                Divider()
+                    .padding(.vertical, 12)
+                parts
+            }
         }
         .card()
+    }
+
+    private var parts: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(summary.parts) { part in
+                HStack {
+                    Text(part.title)
+                    Spacer()
+                    Text(part.text)
+                        .foregroundStyle(.secondary)
+                }
+                .font(.subheadline)
+                .accessibilityElement(children: .combine)
+            }
+            if summary.hasCarriedOver {
+                Text("先扣上月留下的，到这个月底没用完就没有了。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 }
 

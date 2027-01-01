@@ -36,6 +36,8 @@ Pepephone 没有公开的接口。登录和查流量的地址来自 2020 年的�
 ## 数字是怎么算的
 
 - 和官网一样：总量 = `data.national.total`；已用 = `data.national.consumed` + `data.rlah.consumed`。单位是 MB，除以 1024 得 GB。
+- 总量已经包含上个月没用完留下来的流量。接口里 `data.bundles` 中类型是 `GM` 的是「上月留下」，
+  `data.flatNational` 是「本月套餐」。几份加起来和总量、已用都对得上才分开显示，对不上就只显示总量。
 - 没有这组字段时用旧的算法：总量 = `dataFlat` + `bundles` 里每项的 `data`；已用 = `dataConsumeAll` + `dataConsumeRoamingRlah`。
 - 每天可用 = 剩余 ÷ 离重置还有几天，今天也算一天。
 - 「今天」和「每月 1 号」按西班牙时间算。

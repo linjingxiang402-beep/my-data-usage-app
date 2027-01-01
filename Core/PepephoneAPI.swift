@@ -8,8 +8,27 @@ struct UsageReading: Codable, Equatable, Sendable {
     var totalMB: Double
     var usedMB: Double
     var takenAt: Date
+    /// 分不清时是 nil。
+    var parts: UsageParts?
 
     var remainingMB: Double { max(0, totalMB - usedMB) }
+}
+
+/// 总量由哪几份组成。三份加起来就是总量。
+struct UsageParts: Codable, Equatable, Sendable {
+    struct Part: Codable, Equatable, Sendable {
+        var totalMB = 0.0
+        var usedMB = 0.0
+
+        var remainingMB: Double { max(0, totalMB - usedMB) }
+    }
+
+    /// 上个月没用完留下来的。
+    var carried = Part()
+    /// 本月套餐自带的。
+    var plan = Part()
+    /// 别的流量包，例如周年赠送。
+    var other = Part()
 }
 
 /// Pepephone 的非官方接口。
@@ -120,7 +139,8 @@ struct PepephoneAPI: Sendable {
             let total = current.megabytes("data", "national", "total")
             let used = current.megabytes("data", "national", "consumed") + current.megabytes("data", "rlah", "consumed")
             if current.isClean {
-                return (UsageReading(totalMB: total, usedMB: used, takenAt: now), report)
+                return (UsageReading(totalMB: total, usedMB: used, takenAt: now,
+                                     parts: parts(json, total: total, used: used)), report)
             }
         }
         // 2020 年那个项目用的字段，算出来应该一样。
@@ -134,6 +154,32 @@ struct PepephoneAPI: Sendable {
         report.missingFields = current.missing.union(older.missing).sorted()
         report.malformedFields = current.malformed.union(older.malformed).sorted()
         throw FetchFailure(report: report)
+    }
+
+    /// 官网把 GM 类型（AcumulaMegas）写成「上个月累积的」，把 flatNational 写成「套餐的」。
+    /// 有一项看不懂，或者加起来和总数对不上，就返回 nil，不去猜。
+    private static func parts(_ json: JSONValue, total: Double, used: Double) -> UsageParts? {
+        guard case .array(let bundles)? = json.object?["data"]?.object?["bundles"] else { return nil }
+        var root = FieldReader(json)
+        var parts = UsageParts()
+        parts.plan.totalMB = root.megabytes("data", "flatNational", "total")
+        parts.plan.usedMB = root.megabytes("data", "flatNational", "consumed") + root.megabytes("data", "flatRlah", "consumed")
+        guard root.isClean else { return nil }
+
+        for bundle in bundles {
+            guard case .string(let type)? = bundle.object?["type"] else { return nil }
+            var fields = FieldReader(bundle)
+            let part = type == "GM" ? \UsageParts.carried : \UsageParts.other
+            parts[keyPath: part].totalMB += fields.megabytes("dataTotal")
+            parts[keyPath: part].usedMB += fields.megabytes("consumptionNational") + fields.megabytes("consumptionRlah")
+            guard fields.isClean else { return nil }
+        }
+
+        // 允许差 0.01 GB 以内，只是四舍五入的误差。
+        let all = [parts.carried, parts.plan, parts.other]
+        let addsUp = abs(all.map(\.totalMB).reduce(0, +) - total) < 10 && abs(all.map(\.usedMB).reduce(0, +) - used) < 10
+        let isSensible = all.allSatisfy { $0.usedMB < $0.totalMB + 10 }
+        return addsUp && isSensible ? parts : nil
     }
 
     // MARK: 发请求、看回应

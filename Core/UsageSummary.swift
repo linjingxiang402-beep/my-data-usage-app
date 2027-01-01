@@ -14,6 +14,21 @@ struct UsageSummary: Equatable, Sendable {
         var valueText: String { usedMB.map(DataAmount.short) ?? "–" }
     }
 
+    /// 总量里的一份，例如「上月留下」。
+    struct Part: Equatable, Identifiable, Sendable {
+        let title: String
+        let text: String
+
+        var id: String { title }
+
+        init(_ title: String, _ part: UsageParts.Part) {
+            self.title = title
+            text = part.totalMB > 0
+                ? "还剩 \(DataAmount(megabytes: part.remainingMB).text)，共 \(DataAmount.total(megabytes: part.totalMB).text)"
+                : "没有"
+        }
+    }
+
     static let unknown = "–"
 
     let remaining: DataAmount
@@ -22,6 +37,9 @@ struct UsageSummary: Equatable, Sendable {
     /// 剩余占总量的比例，0...1。
     let remainingFraction: Double
     let isLow: Bool
+    /// 分不清总量由哪几份组成时是空的。
+    let parts: [Part]
+    let hasCarriedOver: Bool
 
     let today: String
     let perDay: String
@@ -51,6 +69,13 @@ struct UsageSummary: Equatable, Sendable {
 
         daysUntilReset = calendar.daysUntilReset(now)
         isFromEarlierMonth = !calendar.isSameMonth(reading.takenAt, now)
+        // 数据还是上个月的时候，「上月」「本月」会说错，所以不显示。
+        let known = isFromEarlierMonth ? nil : reading.parts
+        hasCarriedOver = known.map { $0.carried.totalMB > 0 } ?? false
+        parts = known.map { known in
+            [Part("上月留下", known.carried), Part("本月套餐", known.plan)]
+                + (known.other.totalMB > 0 ? [Part("其他流量包", known.other)] : [])
+        } ?? []
         perDay = isFromEarlierMonth
             ? Self.unknown
             : DataAmount(megabytes: reading.remainingMB / Double(daysUntilReset)).text

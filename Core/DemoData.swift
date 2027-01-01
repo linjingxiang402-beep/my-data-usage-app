@@ -31,7 +31,11 @@ enum DemoScenario: String, CaseIterable {
         guard self != .empty else { return usage }
 
         func read(_ day: Int, _ hour: Int, _ minute: Int, usedGB: Double) {
-            let reading = UsageReading(totalMB: 100 * 1024, usedMB: usedGB * 1024, takenAt: Self.date(day, hour, minute))
+            let carried = min(usedGB, 30)
+            let parts = UsageParts(carried: .init(totalMB: 30 * 1024, usedMB: carried * 1024),
+                                   plan: .init(totalMB: 70 * 1024, usedMB: (usedGB - carried) * 1024))
+            let reading = UsageReading(totalMB: 100 * 1024, usedMB: usedGB * 1024,
+                                       takenAt: Self.date(day, hour, minute), parts: parts)
             usage.reading = reading
             usage.history.record(reading, calendar: Self.calendar)
         }
