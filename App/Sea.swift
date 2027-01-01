@@ -11,6 +11,7 @@ private struct SeaInput {
     var tilt: Float = 0
     var night: Float = 0
     var low: Float = 0
+    var eye: Float = 0
 }
 
 /// 画海要用的显卡工具，整个 App 只准备一次。
@@ -73,13 +74,21 @@ private struct SeaTools {
 private final class Tilt {
     static let shared = Tilt()
     private let motion = CMMotionManager()
-    private var latest = 0.0
+    private var latest = Reading()
 
-    /// 水面应该转到的角度。
-    var angle: Double {
+    struct Reading {
+        /// 水面应该转到的角度。
+        var angle = 0.0
+        /// 手机往后仰了多少。还没有数据时是 nil。
+        var lean: Double?
+        /// 手机正在往上还是往下加速。
+        var push = 0.0
+    }
+
+    var now: Reading {
         #if DEBUG
         let fixed = UserDefaults.standard.double(forKey: "tilt") * .pi / 180
-        if fixed != 0 { return WaterSurface.levelAngle(gravityX: sin(fixed), gravityY: -cos(fixed)) }
+        if fixed != 0 { return Reading(angle: WaterSurface.levelAngle(gravityX: sin(fixed), gravityY: -cos(fixed))) }
         #endif
         if motion.isDeviceMotionAvailable, !motion.isDeviceMotionActive {
             motion.deviceMotionUpdateInterval = 1 / 100
@@ -88,7 +97,10 @@ private final class Tilt {
         // 感应器刚打开时还没有数据，先用上一次的。
         if let now = motion.deviceMotion {
             // 猛地往右一推，水会涌到左边。
-            latest = WaterSurface.levelAngle(gravityX: now.gravity.x - now.userAcceleration.x * 0.6, gravityY: now.gravity.y)
+            latest = Reading(
+                angle: WaterSurface.levelAngle(gravityX: now.gravity.x - now.userAcceleration.x * 0.6, gravityY: now.gravity.y),
+                lean: WaterSurface.leanAngle(gravityX: now.gravity.x, gravityY: now.gravity.y, gravityZ: now.gravity.z),
+                push: now.userAcceleration.y)
         }
         return latest
     }
@@ -137,6 +149,7 @@ final class Sea: NSObject, MTKViewDelegate {
         self.isLow = isLow
         if !isMoving {
             lastFrame = nil
+            water.forgetUsualLean()
             Tilt.shared.stop()
         }
         self.isMoving = isMoving
@@ -150,7 +163,10 @@ final class Sea: NSObject, MTKViewDelegate {
             night = nightTarget
             #if DEBUG
             if water.time == 0 {
-                for _ in 0..<600 { water.step(1 / 60, toward: Tilt.shared.angle) }
+                let lean = UserDefaults.standard.double(forKey: "lean") * .pi / 180
+                for frame in 0..<600 {
+                    water.step(1 / 60, toward: Tilt.shared.now.angle, lean: frame < 500 ? 0 : lean)
+                }
             }
             #endif
             return
@@ -163,12 +179,13 @@ final class Sea: NSObject, MTKViewDelegate {
         surface = level + (target - level) * (1 - exp(-3.4 * seconds))
         let dark = night ?? nightTarget
         night = dark + (nightTarget - dark) * Float(1 - exp(-5 * seconds))
-        water.step(seconds, toward: Tilt.shared.angle)
+        let tilt = Tilt.shared.now
+        water.step(seconds, toward: tilt.angle, lean: tilt.lean, push: tilt.push)
     }
 
     /// 水面平静、也没人碰的时候，60 帧和 120 帧看不出区别，少画一半省电。
     private var isCalm: Bool {
-        abs(water.spin) < 0.03 && abs((surface ?? 0) - target) < 1 && CACurrentMediaTime() - lastTouched > 2
+        abs(water.spin) < 0.03 && abs(water.liftSpeed) < 4 && abs((surface ?? 0) - target) < 1 && CACurrentMediaTime() - lastTouched > 2
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
@@ -196,10 +213,11 @@ final class Sea: NSObject, MTKViewDelegate {
         var input = SeaInput(size: SIMD2(Float(size.width), Float(size.height)),
                              scale: Float(view.drawableSize.width / size.width),
                              time: Float(water.time),
-                             surface: Float((surface ?? target) - scroll),
+                             surface: Float((surface ?? target) - scroll - CGFloat(water.lift + water.swell)),
                              tilt: Float(water.angle),
                              night: night ?? nightTarget,
-                             low: isLow ? 1 : 0)
+                             low: isLow ? 1 : 0,
+                             eye: Float(water.lift))
         let ripples = water.ripples.map { Float($0) }
         encoder.setRenderPipelineState(tools.seaStep)
         encoder.setFragmentBytes(&input, length: MemoryLayout<SeaInput>.stride, index: 0)

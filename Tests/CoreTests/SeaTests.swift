@@ -35,6 +35,46 @@ import Testing
         #expect(abs(water.spin) < 0.02)
     }
 
+    private let degree = Double.pi / 180
+
+    @Test func 往后仰水漫上来_往前倾水退下去() {
+        #expect(abs(WaterSurface.leanAngle(gravityX: 0, gravityY: -1, gravityZ: 0)) < 0.001)
+        #expect(abs(WaterSurface.leanAngle(gravityX: 0, gravityY: 0, gravityZ: -1) - 90 * degree) < 0.001)
+
+        for (change, isUp) in [(30.0, true), (-30.0, false)] {
+            var water = WaterSurface()
+            for _ in 0..<60 { water.step(1 / 60, toward: 0, lean: 45 * degree) }
+            #expect(abs(water.lift) < 0.001)
+            for _ in 0..<60 { water.step(1 / 60, toward: 0, lean: (45 + change) * degree) }
+            #expect(isUp ? water.lift > 80 : water.lift < -30)
+            // 一直这样拿着，海面会慢慢回到代表流量的高度。
+            for _ in 0..<2400 { water.step(1 / 60, toward: 0, lean: (45 + change) * degree) }
+            #expect(abs(water.lift) < 3)
+        }
+    }
+
+    @Test func 手机往上一提_水先往下掉再荡回来() {
+        var water = WaterSurface()
+        for _ in 0..<9 { water.step(1 / 60, toward: 0, push: 0.4) }
+        #expect(water.lift < -3)
+        var highest = 0.0
+        for _ in 0..<60 {
+            water.step(1 / 60, toward: 0)
+            highest = max(highest, water.lift)
+        }
+        #expect(highest > 5)
+        for _ in 0..<600 { water.step(1 / 60, toward: 0) }
+        #expect(abs(water.lift) < 0.5)
+    }
+
+    @Test func 重新打开时_换了拿法水面也不会乱跳() {
+        var water = WaterSurface()
+        for _ in 0..<60 { water.step(1 / 60, toward: 0, lean: 0) }
+        water.forgetUsualLean()
+        for _ in 0..<60 { water.step(1 / 60, toward: 0, lean: 80 * degree) }
+        #expect(abs(water.lift) < 0.001)
+    }
+
     @Test func 点一下会起波纹_过一会儿平静下来() {
         var water = settle(0)
         water.splash(at: 0.5)
@@ -47,10 +87,12 @@ import Testing
     @Test func 卡顿或乱摇也不会坏() {
         var water = WaterSurface()
         for i in 0..<2000 {
-            water.step(i % 7 == 0 ? 30 : 1 / 120, toward: i % 2 == 0 ? 0.56 : -0.56)
+            water.step(i % 7 == 0 ? 30 : 1 / 120, toward: i % 2 == 0 ? 0.56 : -0.56,
+                       lean: i % 3 == 0 ? -1.5 : 1.5, push: i % 4 < 2 ? 9 : -9)
             if i % 5 == 0 { water.splash(at: Double(i % 11) / 10, strength: 900) }
         }
         #expect(water.ripples.allSatisfy { $0.isFinite && abs($0) <= 60 })
+        #expect(water.lift >= WaterSurface.lowest && water.lift <= WaterSurface.highest)
         let before = water
         water.step(0, toward: 0)
         water.step(-1, toward: 0)

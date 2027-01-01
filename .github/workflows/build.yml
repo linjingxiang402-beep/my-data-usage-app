@@ -84,6 +84,8 @@ jobs:
           shot 深海-白天 light -demo normal -style sea
           shot 深海-晚上 dark -demo normal -style sea
           shot 深海-手机歪着 light -demo normal -style sea -tilt 22
+          shot 深海-往后仰 light -demo normal -style sea -lean 30
+          shot 深海-往前倾 light -demo normal -style sea -lean -30
           shot 深海-下半 light -demo normal -style sea -scroll bottom -chart month
           shot 深海-快用完 light -demo low -style sea
           shot 深海-读取失败 light -demo failed -style sea

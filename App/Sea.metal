@@ -15,6 +15,7 @@ struct SeaInput {
     float tilt;
     float night;
     float low;
+    float eye;
 };
 
 constexpr sampler wrap(filter::linear, mip_filter::linear, address::repeat);
@@ -22,9 +23,7 @@ constexpr sampler wrap(filter::linear, mip_filter::linear, address::repeat);
 // 一米在屏幕上有多少点；一块海浪图有几米宽，和 OceanWaves.size 一样。
 constant float metre = 300.0;
 constant float tile = 2.6;
-// 眼睛：水面以上看的是海平线，水面以下是往上看水面。
-constant float eyeAbove = 0.15;
-constant float eyeBelow = 1.15;
+// 眼睛离屏幕多远。
 constant float eyeBack = 1.12;
 
 static float random1(float2 p) {
@@ -192,6 +191,10 @@ fragment half4 seaFragment(float4 position [[position]],
     float2 shift = float2(0.0, s.time * 0.05);
     float line = waves(map, float2(q.x, 0.0) + shift, 0.0).x + splash;
     float depth = line - q.y;
+
+    // 手机往后仰，等于低头看海：海平线升高，看到更多海面。水下看到的是抬头的样子。
+    float eyeAbove = 0.15 + (s.eye > 0.0 ? s.eye * 0.0024 : s.eye * 0.0012);
+    float eyeBelow = 1.15 - s.eye * 0.0011;
 
     float3 sun = sunDirection(s.night, s.low);
     float3 color = float3(0.0);
