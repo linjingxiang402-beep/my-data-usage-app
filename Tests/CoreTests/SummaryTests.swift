@@ -128,7 +128,8 @@ import Testing
         let cases: [(Double, String)] = [
             (0, "0 MB"), (0.4, "0 MB"), (900, "900 MB"), (1023.4, "1023 MB"), (1023.6, "1.00 GB"), (1024, "1.00 GB"),
             (5.27 * 1024, "5.27 GB"), (9.996 * 1024, "10.0 GB"), (80.4 * 1024, "80.4 GB"),
-            (99.96 * 1024, "100 GB"), (250.4 * 1024, "250 GB"), (-5, "0 MB"),
+            (99.96 * 1024, "100 GB"), (250.4 * 1024, "250.4 GB"), (-5, "0 MB"),
+            (196.78 * 1024, "196.8 GB"), (197.33 * 1024, "197.3 GB"), (100 * 1024, "100 GB"), (200 * 1024, "200 GB"),
         ]
         for (megabytes, text) in cases { #expect(DataAmount(megabytes: megabytes).text == text) }
         #expect(DataAmount.total(megabytes: 25 * 1024).text == "25 GB")

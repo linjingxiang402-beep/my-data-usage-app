@@ -45,11 +45,12 @@ struct OceanWaves: Sendable {
     }
 
     /// 某一时刻的样子，按显卡要的顺序排好：横、竖、高、转到哪了。
-    func table(at seconds: Double) -> [SIMD4<Float>] {
+    /// strength 是浪比平时大几倍。
+    func table(at seconds: Double, strength: Double = 1) -> [SIMD4<Float>] {
         waves.map { wave in
             // 先用双精度算好再交给显卡，开多久都不会抖。
             let phase = (wave.start - wave.speed * seconds * 0.8).truncatingRemainder(dividingBy: 2 * Double.pi)
-            return SIMD4(Float(wave.across), Float(wave.along), Float(wave.height), Float(phase))
+            return SIMD4(Float(wave.across), Float(wave.along), Float(wave.height * strength), Float(phase))
         }
     }
 }

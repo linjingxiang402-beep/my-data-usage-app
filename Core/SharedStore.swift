@@ -84,6 +84,7 @@ struct SharedStore: Sendable {
         case status = "status.json"
         case loginGuard = "login-guard.json"
         case alerts = "alerts.json"
+        case sky = "sky.json"
     }
 
     func loadUsage() throws -> UsageData { try load(.usage) ?? UsageData() }
@@ -110,8 +111,19 @@ struct SharedStore: Sendable {
         try save(settings, as: .alerts)
     }
 
+    func loadSky() throws -> SkyData { try load(.sky) ?? SkyData() }
+
+    func changeSky(_ change: (inout SkyData) -> Void) throws {
+        var sky = try loadSky()
+        change(&sky)
+        try save(sky, as: .sky)
+    }
+
     func clear() throws {
+        // 开关留着，不然关掉了的天气会自己又打开。位置和天气要清掉。
+        let skySwitch = try loadSky().isOn
         for item in Item.allCases { try storage.delete(item.rawValue) }
+        if let skySwitch { try changeSky { $0.isOn = skySwitch } }
     }
 
     /// 读不到要报错，不能当成空的，否则接着保存会把旧记录冲掉。

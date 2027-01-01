@@ -29,7 +29,17 @@ jobs:
           REPO_PRIVATE: ${{ github.event.repository.private }}
         run: python3 tools/privacy_check.py source
 
+      - name: 看看天气服务的格式有没有变
+        # 只查柏林，和用户在哪里没有关系。
+        run: |
+          curl --silent --show-error --fail --retry 3 --max-time 30 --user-agent weather \
+            "https://api.open-meteo.com/v1/forecast?latitude=52.5&longitude=13.4&current=temperature_2m,weather_code,cloud_cover,wind_speed_10m" \
+            --output "$RUNNER_TEMP/weather.json"
+          cat "$RUNNER_TEMP/weather.json"
+
       - name: 测试计算和联网逻辑
+        env:
+          REAL_WEATHER: ${{ runner.temp }}/weather.json
         run: swift test
 
       - name: 准备模拟器
@@ -82,10 +92,21 @@ jobs:
             xcrun simctl io "$SIMULATOR" screenshot "$PICTURES/$name.png"
           }
           shot 深海-白天 light -demo normal -style sea
-          shot 深海-晚上 dark -demo normal -style sea
+          shot 深海-晚上 light -demo normal -style sea -hour 23
+          shot 深海-早上 light -demo normal -style sea -hour 9
+          shot 深海-傍晚 dark -demo normal -style sea -hour 18
+          shot 深海-深色白天 dark -demo normal -style sea
+          shot 深海-总量很多 light -demo big -style sea
+          shot 天气-阴 light -demo normal -style sea -weather 3
+          shot 天气-小雨 light -demo normal -style sea -weather 61
+          shot 天气-大雨 light -demo normal -style sea -weather 65
+          shot 天气-雷雨 light -demo normal -style sea -weather 95
+          shot 天气-晚上雷雨 light -demo normal -style sea -weather 95 -hour 23
+          shot 天气-雪 light -demo normal -style sea -weather 75
+          shot 天气-雾 light -demo normal -style sea -weather 45
           shot 深海-手机歪着 light -demo normal -style sea -tilt 22
           shot 深海-往后仰 light -demo normal -style sea -lean 30
-          shot 深海-往前倾 light -demo normal -style sea -lean -30
+          shot 深海-往前倾 light -demo normal -style sea -leanForward 30
           shot 深海-下半 light -demo normal -style sea -scroll bottom -chart month
           shot 深海-快用完 light -demo low -style sea
           shot 深海-读取失败 light -demo failed -style sea
@@ -105,6 +126,11 @@ jobs:
           shot 查看出错原因 light -demo failed -sheet diagnostics
           # 海真的动起来时也不能出错。
           STILL=NO shot 深海-动起来 light -demo normal -style sea
+          # 在桌面和锁屏上看灵动岛。这一步没成功也照样打包，只是少三张图。
+          TEST_RUNNER_PICTURE_DIR="$PICTURES" xcodebuild test -quiet \
+            -project MyDataUsage.xcodeproj -scheme Screens \
+            -destination "id=$SIMULATOR" -derivedDataPath build \
+            -parallel-testing-enabled NO || echo "::warning::灵动岛没有截到图"
           # 后面编译用不到模拟器，关掉省得抢资源。
           xcrun simctl shutdown "$SIMULATOR"
 

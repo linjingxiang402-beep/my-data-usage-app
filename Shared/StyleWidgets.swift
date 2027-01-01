@@ -28,14 +28,14 @@ private struct WidgetAmount: View {
 // MARK: 深海
 
 /// 和 App 主页同一片海。小组件自己不能动，所以用的是事先算好的静止画面。
-/// 流量用得越多，海面越低。
-struct SeaWidgetBackground: View {
-    @Environment(\.colorScheme) private var scheme
-    let summary: UsageSummary
+struct SeaPicture: View {
+    let name: String
+    /// 海面离顶上多远，占整个高度的几成。
+    let seaLevel: Double
 
     /// 图片有多大，海面在图片里离顶上多远。
-    private static let picture = CGSize(width: 380, height: 214)
-    private static let seaLevel: CGFloat = 76
+    private static let size = CGSize(width: 380, height: 214)
+    private static let sea: CGFloat = 76
 
     var body: some View {
         GeometryReader { space in
@@ -50,29 +50,37 @@ struct SeaWidgetBackground: View {
         }
     }
 
-    /// 只留小组件用得到的那一块。整张图太大，系统可能不显示。
+    /// 只留用得到的那一块。整张图太大，系统可能不显示。
     private func cut(to size: CGSize) -> UIImage? {
-        let name = scheme == .dark ? "SeaNight" : summary.isLow ? "SeaLow" : "SeaDay"
         guard size.width > 0, size.height > 0, let image = UIImage(named: name) else { return nil }
-        // 文字都在水面以下，所以海面只在上面一小段里升降。
-        let sea = size.height * CGFloat(0.26 + 0.14 * (1 - summary.remainingFraction))
+        let sea = size.height * CGFloat(seaLevel)
         // 放大到左右和下面都不留空。
-        let below = (size.height - sea) / (Self.picture.height - Self.seaLevel)
-        let scale = max(size.width / Self.picture.width, below, sea / Self.seaLevel)
-        let whole = CGSize(width: Self.picture.width * scale, height: Self.picture.height * scale)
+        let below = (size.height - sea) / (Self.size.height - Self.sea)
+        let scale = max(size.width / Self.size.width, below, sea / Self.sea)
+        let whole = CGSize(width: Self.size.width * scale, height: Self.size.height * scale)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
         format.opaque = true
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            image.draw(in: CGRect(x: (size.width - whole.width) * 0.5, y: sea - Self.seaLevel * scale,
+            image.draw(in: CGRect(x: (size.width - whole.width) * 0.5, y: sea - Self.sea * scale,
                                   width: whole.width, height: whole.height))
         }
     }
 }
 
-struct SeaWidgetView: View {
-    @Environment(\.colorScheme) private var scheme
+/// 流量用得越多，海面越低。文字都在水面以下，所以只在上面一小段里升降。
+struct SeaWidgetBackground: View {
     let summary: UsageSummary
+    let sky: SeaSky
+
+    var body: some View {
+        SeaPicture(name: sky.pictureName, seaLevel: 0.26 + 0.14 * (1 - summary.remainingFraction))
+    }
+}
+
+struct SeaWidgetView: View {
+    let summary: UsageSummary
+    let sky: SeaSky
     let isWide: Bool
 
     var body: some View {
@@ -111,7 +119,9 @@ struct SeaWidgetView: View {
         .padding(14)
     }
 
-    private var skyInk: Color { scheme == .dark ? .white : Color(hex: 0x0B2A55) }
+    /// 晚上和下雨的图，天都是暗的。
+    private var isDark: Bool { sky.pictureName.contains("Night") || sky.pictureName.contains("Rain") }
+    private var skyInk: Color { isDark ? .white : Color(hex: 0x0B2A55) }
 
     private func small(_ text: String) -> some View {
         Text(text).font(.system(size: 12, weight: .medium))

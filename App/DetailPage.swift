@@ -5,7 +5,7 @@ struct DetailPage: View {
     let detail: Detail
     let summary: UsageSummary
     let style: AppStyle
-    let isNight: Bool
+    let sky: SeaSky
     let isMoving: Bool
 
     @State private var sea = Sea()
@@ -36,7 +36,7 @@ struct DetailPage: View {
                     .foregroundStyle(.white)
             }
         }
-        .toolbarColorScheme(style == .rings ? .dark : nil, for: .navigationBar)
+        .toolbarColorScheme(style.barScheme(sky), for: .navigationBar)
         .look(style == .tiles ? .colored : style.look)
         .environment(\.colorScheme, .dark)
     }
@@ -48,7 +48,7 @@ struct DetailPage: View {
             ZStack {
                 LinearGradient(colors: [Color(hex: 0x1268C8), Color(hex: 0x06225F)], startPoint: .top, endPoint: .bottom)
                 // 整页都在水面以下。
-                SeaView(sea: sea, surface: -46, isNight: isNight, isMoving: isMoving)
+                SeaView(sea: sea, surface: -46, sky: sky, isMoving: isMoving)
             }
         case .tiles:
             switch detail {

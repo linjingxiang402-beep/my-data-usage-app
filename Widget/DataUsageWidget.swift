@@ -8,6 +8,7 @@ struct DataUsageWidgetBundle: WidgetBundle {
         SeaWidget()
         TilesWidget()
         RingsWidget()
+        IslandWidget()
     }
 }
 
@@ -30,8 +31,8 @@ struct DataUsageWidget: Widget {
 @MainActor
 private func styledWidget<Content: View, Background: View>(
     kind: String, name: LocalizedStringKey, about: LocalizedStringKey,
-    @ViewBuilder content: @escaping (UsageSummary, Bool) -> Content,
-    @ViewBuilder background: @escaping (UsageSummary, Bool) -> Background
+    @ViewBuilder content: @escaping (UsageSummary, SeaSky, Bool) -> Content,
+    @ViewBuilder background: @escaping (UsageSummary, SeaSky, Bool) -> Background
 ) -> some WidgetConfiguration {
     StaticConfiguration(kind: kind, provider: UsageProvider()) { entry in
         StyledWidgetView(entry: entry, content: content, background: background)
@@ -45,10 +46,10 @@ private func styledWidget<Content: View, Background: View>(
 
 struct SeaWidget: Widget {
     var body: some WidgetConfiguration {
-        styledWidget(kind: "SeaWidget", name: "深海", about: "流量用得越多，海面越低。") {
-            SeaWidgetView(summary: $0, isWide: $1)
-        } background: { summary, _ in
-            SeaWidgetBackground(summary: summary)
+        styledWidget(kind: "SeaWidget", name: "深海", about: "流量用得越多，海面越低。天空跟着时间和当地天气变。") {
+            SeaWidgetView(summary: $0, sky: $1, isWide: $2)
+        } background: { summary, sky, _ in
+            SeaWidgetBackground(summary: summary, sky: sky)
         }
     }
 }
@@ -56,8 +57,8 @@ struct SeaWidget: Widget {
 struct TilesWidget: Widget {
     var body: some WidgetConfiguration {
         styledWidget(kind: "TilesWidget", name: "彩色方块", about: "每个数字一块颜色。") {
-            TilesWidgetView(summary: $0, isWide: $1)
-        } background: { summary, isWide in
+            TilesWidgetView(summary: $0, isWide: $2)
+        } background: { summary, _, isWide in
             if isWide {
                 Color(uiColor: .secondarySystemGroupedBackground)
             } else {
@@ -70,8 +71,8 @@ struct TilesWidget: Widget {
 struct RingsWidget: Widget {
     var body: some WidgetConfiguration {
         styledWidget(kind: "RingsWidget", name: "发光圆环", about: "剩余流量、今天、这个月，三个圆环。") {
-            RingsWidgetView(summary: $0, isWide: $1)
-        } background: { _, _ in
+            RingsWidgetView(summary: $0, isWide: $2)
+        } background: { _, _, _ in
             Color(hex: 0x05070D)
         }
     }
@@ -80,14 +81,14 @@ struct RingsWidget: Widget {
 private struct StyledWidgetView<Content: View, Background: View>: View {
     @Environment(\.widgetFamily) private var family
     let entry: UsageEntry
-    @ViewBuilder let content: (UsageSummary, Bool) -> Content
-    @ViewBuilder let background: (UsageSummary, Bool) -> Background
+    @ViewBuilder let content: (UsageSummary, SeaSky, Bool) -> Content
+    @ViewBuilder let background: (UsageSummary, SeaSky, Bool) -> Background
 
     var body: some View {
         switch entry.content {
         case .usage(let summary):
-            content(summary, family == .systemMedium)
-                .containerBackground(for: .widget) { background(summary, family == .systemMedium) }
+            content(summary, entry.sky, family == .systemMedium)
+                .containerBackground(for: .widget) { background(summary, entry.sky, family == .systemMedium) }
         case .message, .loading:
             UsageWidgetView(entry: entry)
                 .padding(16)
@@ -105,14 +106,16 @@ struct UsageEntry: TimelineEntry {
 
     let date: Date
     let content: Content
+    var sky = SeaSky()
 
     init(date: Date, content: Content) {
         self.date = date
         self.content = content
     }
 
-    init(date: Date, state: SavedState) {
+    init(date: Date, state: SavedState, sky: SeaSky) {
         self.date = date
+        self.sky = sky
         content = state.summary.map(Content.usage) ?? .message(state.widgetMessage)
     }
 }
@@ -128,24 +131,32 @@ struct UsageProvider: TimelineProvider {
     /// 添加小组件时的预览：只用手机里已有的数据，不联网，也不编数字。
     func getSnapshot(in context: Context, completion: @escaping (UsageEntry) -> Void) {
         let now = Date()
-        completion(UsageEntry(date: now, state: AppEnvironment.loadState(AppEnvironment.makeService(), now: now)))
+        completion(entry(at: now, AppEnvironment.makeService()))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<UsageEntry>) -> Void) {
         Task {
             let service = AppEnvironment.makeService()
+            // 天气查不到也没关系，不能耽误看流量。
+            async let sky = AppEnvironment.makeWeather().update()
             _ = await RefreshCoordinator.shared.refresh(service, .automatic)
+            _ = await sky
             await AlertSender.sendDue(service, fromWidget: true)
 
             // 多准备一份零点以后的画面，就算系统晚点才刷新，天数和「今天」也不会错。
             let now = Date()
             let midnight = service.calendar.startOfNextDay(after: now)
-            let entries = [now, midnight].map { date in
-                UsageEntry(date: date, state: AppEnvironment.loadState(service, now: date))
-            }
+            // 中间再准备几份，系统晚点刷新时，天也照样会黑会亮。
+            let later = [1.0, 2, 3].map { now.addingTimeInterval($0 * 3600) }
+            let entries = ([now, midnight] + later).sorted().map { entry(at: $0, service) }
             completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(Self.interval))))
         }
     }
+}
+
+private func entry(at date: Date, _ service: RefreshService) -> UsageEntry {
+    let sky = (try? service.store.loadSky()) ?? SkyData()
+    return UsageEntry(date: date, state: AppEnvironment.loadState(service, now: date), sky: sky.sky(at: date))
 }
 
 struct UsageWidgetView: View {

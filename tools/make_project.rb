@@ -18,7 +18,7 @@ project.root_object.attributes['LastSwiftUpdateCheck'] = '2600'
 config = project.new_file('Config/App.xcconfig')
 
 # 每个文件夹对应一个分组，里面的代码文件按名字排序。
-sources = %w[Core Shared App Widget Tests/AppTests].to_h do |folder|
+sources = %w[Core Shared App Widget Tests/AppTests Tests/ScreenTests].to_h do |folder|
   group = project.new_group(File.basename(folder), folder)
   files = Dir.children(File.join(ROOT, folder)).grep(/\.(swift|metal)\z/).sort.map { |name| group.new_file(name) }
   [folder, files]
@@ -33,18 +33,22 @@ project['Widget'].new_file('Widget.entitlements')
 app = project.new_target(:application, 'MyDataUsage', :ios, IOS, nil, :swift)
 widget = project.new_target(:app_extension, 'DataUsageWidget', :ios, IOS, nil, :swift)
 tests = project.new_target(:unit_test_bundle, 'AppTests', :ios, IOS, nil, :swift)
+# 只用来给灵动岛截图，不放进平时的测试里。
+screens = project.new_target(:ui_test_bundle, 'ScreenTests', :ios, IOS, nil, :swift)
 
 app.add_file_references(sources['Core'] + sources['Shared'] + sources['App'])
 app.add_resources([assets, pictures])
 widget.add_file_references(sources['Core'] + sources['Shared'] + sources['Widget'])
 widget.add_resources([pictures])
 tests.add_file_references(sources['Tests/AppTests'])
+screens.add_file_references(sources['Tests/ScreenTests'])
 
 app.add_dependency(widget)
 embed = app.new_copy_files_build_phase('Embed Foundation Extensions')
 embed.symbol_dst_subfolder_spec = :plug_ins
 embed.add_file_reference(widget.product_reference).settings = { 'ATTRIBUTES' => ['RemoveHeadersOnCopy'] }
 tests.add_dependency(app)
+screens.add_dependency(app)
 
 project.build_configurations.each do |c|
   c.base_configuration_reference = config
@@ -90,9 +94,14 @@ configure(tests,
           'GENERATE_INFOPLIST_FILE' => 'YES',
           'BUNDLE_LOADER' => '$(TEST_HOST)',
           'TEST_HOST' => '$(BUILT_PRODUCTS_DIR)/MyDataUsage.app/MyDataUsage')
+configure(screens,
+          'PRODUCT_NAME' => '$(TARGET_NAME)',
+          'PRODUCT_BUNDLE_IDENTIFIER' => '$(APP_ID).screens',
+          'GENERATE_INFOPLIST_FILE' => 'YES',
+          'TEST_TARGET_NAME' => 'MyDataUsage')
 
 # Debug 才有 DEBUG 标记，模拟数据只在 Debug 里存在。
-[app, widget, tests].each do |target|
+[app, widget, tests, screens].each do |target|
   target.build_configurations.each do |c|
     if c.name == 'Debug'
       c.build_settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = 'DEBUG'
@@ -101,22 +110,27 @@ configure(tests,
     else
       c.build_settings.delete('SWIFT_ACTIVE_COMPILATION_CONDITIONS')
       c.build_settings['SWIFT_OPTIMIZATION_LEVEL'] = '-O'
-      c.build_settings['VALIDATE_PRODUCT'] = 'YES' unless target == tests
+      c.build_settings['VALIDATE_PRODUCT'] = 'YES' unless [tests, screens].include?(target)
     end
   end
 end
 
 # 系统框架由 Swift 自动链接，不需要写死的 SDK 路径。
-[app, widget, tests].each { |target| target.frameworks_build_phase.clear }
+[app, widget, tests, screens].each { |target| target.frameworks_build_phase.clear }
 project.frameworks_group.recursive_children.each(&:remove_from_project)
 project.frameworks_group.remove_from_project
 
 project.root_object.attributes['TargetAttributes'] = {
-  tests.uuid => { 'TestTargetID' => app.uuid }
+  tests.uuid => { 'TestTargetID' => app.uuid },
+  screens.uuid => { 'TestTargetID' => app.uuid }
 }
 project.save
 
 scheme = Xcodeproj::XCScheme.new
 scheme.configure_with_targets(app, tests)
 scheme.save_as(PATH, 'MyDataUsage', true)
+
+scheme = Xcodeproj::XCScheme.new
+scheme.configure_with_targets(app, screens)
+scheme.save_as(PATH, 'Screens', true)
 puts "已生成 #{PATH}"

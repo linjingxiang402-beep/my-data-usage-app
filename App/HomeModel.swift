@@ -11,14 +11,27 @@ final class HomeModel {
     private(set) var refreshCount = 0
     /// 流量提醒的开关。
     private(set) var alertsOn = false
+    private(set) var islandOn = Island.isOn
+
+    /// 海上现在的天空。
+    private(set) var sky = SeaSky()
+    /// 当地现在的天气，不知道时是 nil。
+    private(set) var weather: Weather?
+    private(set) var followsWeather = false
 
     /// 只有截图用的模拟模式才是 nil，这时不联网、不碰钥匙串。
     private let service: RefreshService?
+    private let weatherService: WeatherService?
+    private let finder = LocationFinder()
+    private var isLocating = false
 
     init() {
         #if DEBUG
         if let demo = UserDefaults.standard.string(forKey: "demo").flatMap(DemoScenario.init(rawValue:)) {
             service = nil
+            weatherService = nil
+            followsWeather = true
+            (sky, weather) = DemoScenario.sky(UserDefaults.standard)
             state = SavedState(hasAccount: demo != .empty, usage: demo.usage, status: demo.status,
                                loginState: .open, now: demo.now)
             return
@@ -26,8 +39,10 @@ final class HomeModel {
         #endif
         let service = AppEnvironment.makeService()
         self.service = service
+        weatherService = AppEnvironment.makeWeather()
         state = AppEnvironment.loadState(service)
         alertsOn = (try? service.store.loadAlerts().isOn) ?? false
+        showSky()
     }
 
     var isDemo: Bool { service == nil }
@@ -36,11 +51,93 @@ final class HomeModel {
     func appear() async {
         guard let service, !isBusy else { return }
         state = AppEnvironment.loadState(service)
+        await showIsland()
         guard state.hasAccount else { return }
         await run { await RefreshCoordinator.shared.refresh($0, .automatic) }
         // 用户可能在 iPhone 的设置里把通知关掉了，开关要和实际情况一致。
         let isOn = (try? service.store.loadAlerts().isOn) ?? false
         alertsOn = isOn ? await AlertSender.isAllowed() : false
+    }
+
+    // MARK: 灵动岛
+
+    func showIsland() async {
+        #if DEBUG
+        if isDemo, !UserDefaults.standard.bool(forKey: "showIsland") { return }
+        #endif
+        await Island.show(state, sky: sky)
+    }
+
+    /// 返回 false 表示 iPhone 的设置里不允许。
+    func setIsland(_ isOn: Bool) async -> Bool {
+        guard !isOn || Island.isAllowed else { return false }
+        islandOn = isOn
+        Island.isOn = isOn
+        await showIsland()
+        return true
+    }
+
+    // MARK: 天气
+
+    /// 照手机里存的天气和现在的时间画天空。
+    private func showSky() {
+        guard let weatherService else { return }
+        let data = (try? weatherService.store.loadSky()) ?? SkyData()
+        let now = Date()
+        followsWeather = data.isOn == true
+        weather = data.weather.flatMap { $0.isUseful(at: now) ? $0 : nil }
+        sky = data.sky(at: now)
+    }
+
+    /// asks：从来没问过定位时，这次要不要问。返回 false 表示用户不允许定位。
+    @discardableResult
+    func updateWeather(asks: Bool) async -> Bool {
+        showSky()
+        guard let weatherService, !isLocating else { return true }
+        let wasOn = (try? weatherService.store.loadSky())?.isOn
+        guard wasOn ?? asks else { return true }
+        isLocating = true
+        defer { isLocating = false }
+
+        let answer = await finder.find()
+        // 等用户回答的时候，开关可能已经关了。
+        guard (try? weatherService.store.loadSky())?.isOn == wasOn else { return true }
+        let before = sky.pictureName
+        switch answer {
+        case .notAllowed:
+            try? weatherService.store.changeSky { $0.turnOff() }
+        case .notFound:
+            try? weatherService.store.changeSky { $0.isOn = true }
+            await weatherService.update()
+        case .place(let place):
+            try? weatherService.store.changeSky { $0.isOn = true }
+            await weatherService.update(place: place)
+        }
+        showSky()
+        await showIsland()
+        if sky.pictureName != before { WidgetCenter.shared.reloadTimelines(ofKind: "SeaWidget") }
+        return answer != .notAllowed
+    }
+
+    func setFollowsWeather(_ isOn: Bool) async -> Bool {
+        guard let weatherService else { return true }
+        followsWeather = isOn
+        guard isOn else {
+            try? weatherService.store.changeSky { $0.turnOff() }
+            showSky()
+            WidgetCenter.shared.reloadTimelines(ofKind: "SeaWidget")
+            return true
+        }
+        try? weatherService.store.changeSky { $0.isOn = true }
+        return await updateWeather(asks: true)
+    }
+
+    /// App 开着时每分钟来一次。
+    func minutePassed() async {
+        showSky()
+        guard let weatherService, followsWeather, !isLocating else { return }
+        await weatherService.update()
+        showSky()
     }
 
     /// 返回 false 表示没能打开，多半是 iPhone 的设置里不允许通知。
@@ -125,6 +222,8 @@ final class HomeModel {
         let cleared = (try? service.clearEverything()) != nil
         state = AppEnvironment.loadState(service)
         alertsOn = (try? service.store.loadAlerts().isOn) ?? false
+        showSky()
+        Task { await showIsland() }
         WidgetCenter.shared.reloadAllTimelines()
         return cleared
     }
@@ -139,6 +238,7 @@ final class HomeModel {
         if case .failed(let report) = outcome { state.report = report }
         if outcome != .skipped { WidgetCenter.shared.reloadAllTimelines() }
         await AlertSender.sendDue(service, fromWidget: false)
+        await showIsland()
         return outcome
     }
 }

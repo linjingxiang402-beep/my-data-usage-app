@@ -7,7 +7,7 @@ struct DataAmount: Equatable, Sendable {
 
     var text: String { "\(number) \(unit)" }
 
-    /// 大约保留三位数字：80.4 GB、5.27 GB、900 MB。
+    /// 80.4 GB、5.27 GB、900 MB。超过 100 GB 也留一位小数，不然剩余和总量会看着一样。
     init(megabytes: Double) {
         let megabytes = max(0, megabytes)
         guard megabytes.rounded() >= 1024 else {
@@ -42,6 +42,7 @@ struct DataAmount: Equatable, Sendable {
         let value = megabytes / 1024
         if (value * 100).rounded() < 1000 { return String(format: "%.2f", (value * 100).rounded() / 100) }
         if (value * 10).rounded() < 1000 { return String(format: "%.1f", (value * 10).rounded() / 10) }
-        return String(format: "%.0f", value.rounded())
+        let text = String(format: "%.1f", (value * 10).rounded() / 10)
+        return text.hasSuffix(".0") ? String(text.dropLast(2)) : text
     }
 }

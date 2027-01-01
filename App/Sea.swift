@@ -4,14 +4,22 @@ import SwiftUI
 
 /// 交给显卡的参数，顺序和 Sea.metal 里的一样。
 private struct SeaInput {
-    var size = SIMD2<Float>(0, 0)
-    var scale: Float = 1
-    var time: Float = 0
-    var surface: Float = 0
-    var tilt: Float = 0
-    var night: Float = 0
-    var low: Float = 0
-    var eye: Float = 0
+    var size: SIMD2<Float>
+    var sun: SIMD2<Float>
+    var scale: Float
+    var time: Float
+    var surface: Float
+    var tilt: Float
+    var eye: Float
+    var night: Float
+    var dusk: Float
+    var shine: Float
+    var cloud: Float
+    var rain: Float
+    var snow: Float
+    var fog: Float
+    var flash: Float
+    var bolt: Float
 }
 
 /// 画海要用的显卡工具，整个 App 只准备一次。
@@ -130,9 +138,10 @@ final class Sea: NSObject, MTKViewDelegate {
     private var target: CGFloat = 0
     /// 水面现在的高度。第一次画之前是 nil。
     private var surface: CGFloat?
-    private var nightTarget: Float = 0
-    private var night: Float?
-    private var isLow = false
+    private var skyTarget = SeaSky()
+    /// 现在画出来的天空，慢慢变成 skyTarget。第一次画之前是 nil。
+    private var sky: SeaSky?
+    private var lightning = Lightning()
     private var isMoving = false
     private var lastFrame: CFTimeInterval?
     private var lastTouched = CACurrentMediaTime()
@@ -143,10 +152,9 @@ final class Sea: NSObject, MTKViewDelegate {
         lastTouched = CACurrentMediaTime()
     }
 
-    fileprivate func update(surface: CGFloat, isNight: Bool, isLow: Bool, isMoving: Bool) {
+    fileprivate func update(surface: CGFloat, sky: SeaSky, isMoving: Bool) {
         target = surface
-        nightTarget = isNight ? 1 : 0
-        self.isLow = isLow
+        skyTarget = sky
         if !isMoving {
             lastFrame = nil
             water.forgetUsualLean()
@@ -160,12 +168,16 @@ final class Sea: NSObject, MTKViewDelegate {
         guard isMoving else {
             // 不动的时候直接画最后的样子。
             surface = target
-            night = nightTarget
+            sky = skyTarget
             #if DEBUG
             if water.time == 0 {
-                let lean = UserDefaults.standard.double(forKey: "lean") * .pi / 180
+                let options = UserDefaults.standard
+                // 命令行里写不了负数，所以分成两个。
+                let lean = (options.double(forKey: "lean") - options.double(forKey: "leanForward")) * .pi / 180
                 for frame in 0..<600 {
                     water.step(1 / 60, toward: Tilt.shared.now.angle, lean: frame < 500 ? 0 : lean)
+                    // 雷雨的截图停在闪电正亮的时候。
+                    if lightning.flash < 0.6 { lightning.step(1 / 60, storm: skyTarget.storm) }
                 }
             }
             #endif
@@ -177,8 +189,8 @@ final class Sea: NSObject, MTKViewDelegate {
         // 刚打开时水从屏幕底下涨上来。
         let level = surface ?? height + 60
         surface = level + (target - level) * (1 - exp(-3.4 * seconds))
-        let dark = night ?? nightTarget
-        night = dark + (nightTarget - dark) * Float(1 - exp(-5 * seconds))
+        sky = sky?.moved(toward: skyTarget, by: 1 - exp(-1.6 * seconds)) ?? skyTarget
+        lightning.step(seconds, storm: skyTarget.storm)
         let tilt = Tilt.shared.now
         water.step(seconds, toward: tilt.angle, lean: tilt.lean, push: tilt.push)
     }
@@ -199,7 +211,8 @@ final class Sea: NSObject, MTKViewDelegate {
         if view.preferredFramesPerSecond != speed { view.preferredFramesPerSecond = speed }
 
         guard let tools = Self.tools, let buffer = tools.queue.makeCommandBuffer() else { return }
-        let table = Self.ocean.table(at: water.time)
+        let sky = sky ?? skyTarget
+        let table = Self.ocean.table(at: water.time, strength: sky.waves)
         tools.fill(tools.waves, using: tools.waveStep, in: buffer) {
             $0.setFragmentBytes(table, length: MemoryLayout<SIMD4<Float>>.stride * table.count, index: 0)
         }
@@ -213,13 +226,21 @@ final class Sea: NSObject, MTKViewDelegate {
         let level = surface ?? target
         let lift = WaterSurface.shownLift(water.lift, level: Double(level))
         var input = SeaInput(size: SIMD2(Float(size.width), Float(size.height)),
+                             sun: SIMD2(Float(sky.sunX), Float(sky.sunY)),
                              scale: Float(view.drawableSize.width / size.width),
                              time: Float(water.time),
                              surface: Float(level - scroll - CGFloat(lift + water.swell)),
                              tilt: Float(water.angle),
-                             night: night ?? nightTarget,
-                             low: isLow ? 1 : 0,
-                             eye: Float(lift))
+                             eye: Float(lift),
+                             night: Float(sky.night),
+                             dusk: Float(sky.dusk),
+                             shine: Float(sky.shine),
+                             cloud: Float(sky.cloud),
+                             rain: Float(sky.rain),
+                             snow: Float(sky.snow),
+                             fog: Float(sky.fog),
+                             flash: Float(lightning.flash),
+                             bolt: Float(lightning.count))
         let ripples = water.ripples.map { Float($0) }
         encoder.setRenderPipelineState(tools.seaStep)
         encoder.setFragmentBytes(&input, length: MemoryLayout<SeaInput>.stride, index: 0)
@@ -246,8 +267,7 @@ struct SeaView: UIViewRepresentable {
     let sea: Sea
     /// 水面离屏幕顶上多远。负数表示整个屏幕都在水下。
     let surface: CGFloat
-    var isNight = false
-    var isLow = false
+    let sky: SeaSky
     let isMoving: Bool
 
     func makeUIView(context: Context) -> SeaMetalView {
@@ -262,7 +282,7 @@ struct SeaView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: SeaMetalView, context: Context) {
-        sea.update(surface: surface, isNight: isNight, isLow: isLow, isMoving: isMoving)
+        sea.update(surface: surface, sky: sky, isMoving: isMoving)
         view.isPaused = !isMoving
         if !isMoving { view.draw() }
     }

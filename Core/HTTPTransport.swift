@@ -13,7 +13,7 @@ enum TransportError: Error, Equatable {
     case notSent(code: Int)
     /// 请求可能已经到达服务器，结果不清楚。
     case unknownOutcome(code: Int)
-    /// 地址不是 services.pepephone.com，直接拒绝发送。
+    /// 地址不是允许的那个，直接拒绝发送。
     case forbiddenAddress
 }
 
@@ -21,11 +21,13 @@ protocol HTTPTransport: Sendable {
     func send(_ request: URLRequest) async throws -> HTTPReply
 }
 
-/// 唯一允许联系的服务器。
+/// 允许联系的服务器。账号、密码和 token 只会交给 Pepephone。
 enum AllowedServer {
     static let host = "services.pepephone.com"
+    /// 只查天气，只告诉它大概的位置。
+    static let weather = "api.open-meteo.com"
 
-    static func permits(_ url: URL?) -> Bool {
+    static func permits(_ url: URL?, host: String = AllowedServer.host) -> Bool {
         guard let url, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
         return parts.scheme == "https" && parts.host == host && parts.port == nil
             && parts.user == nil && parts.password == nil
@@ -34,8 +36,11 @@ enum AllowedServer {
 
 final class URLSessionTransport: HTTPTransport {
     private let session: URLSession
+    private let host: String
 
-    init() {
+    /// 每个实例只能联系一个服务器，查天气的碰不到 Pepephone，查流量的也碰不到别人。
+    init(host: String = AllowedServer.host) {
+        self.host = host
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
@@ -51,7 +56,7 @@ final class URLSessionTransport: HTTPTransport {
     }
 
     func send(_ request: URLRequest) async throws -> HTTPReply {
-        guard AllowedServer.permits(request.url) else { throw TransportError.forbiddenAddress }
+        guard AllowedServer.permits(request.url, host: host) else { throw TransportError.forbiddenAddress }
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else {

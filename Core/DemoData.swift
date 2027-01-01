@@ -4,7 +4,7 @@ import Foundation
 /// 模拟数据，只给自动测试和截图用。
 /// 装到手机上的正式版不包含这个文件的内容，所以不可能把假数据当成真的显示。
 enum DemoScenario: String, CaseIterable {
-    case normal, low, stale, failed, empty
+    case normal, low, stale, failed, empty, big
 
     private static let calendar = BillingCalendar()
 
@@ -14,11 +14,21 @@ enum DemoScenario: String, CaseIterable {
 
     var now: Date {
         switch self {
-        case .normal, .empty: return Self.date(14, 23, 40)
+        case .normal, .empty, .big: return Self.date(14, 23, 40)
         case .low: return Self.date(29, 9, 20)
         case .stale: return Self.date(15, 8, 30)
         case .failed: return Self.date(14, 23, 40)
         }
+    }
+
+    /// 截图用的时间和天气，例如 -hour 22 -weather 95。
+    static func sky(_ options: UserDefaults) -> (SeaSky, Weather?) {
+        let hour = options.object(forKey: "hour") == nil ? 13 : options.integer(forKey: "hour")
+        let now = date(14, hour, 0)
+        let code = options.integer(forKey: "weather")
+        let weather = Weather(code: code, temperature: 14, cloudCover: code < 2 ? 15 : code == 2 ? 50 : 100,
+                              wind: code >= 60 ? 30 : 12, takenAt: now)
+        return (SeaSky(at: now, place: .spain, weather: weather), weather)
     }
 
     static let codeDestinations = [
@@ -38,6 +48,18 @@ enum DemoScenario: String, CaseIterable {
                                        takenAt: Self.date(day, hour, minute), parts: parts)
             usage.reading = reading
             usage.history.record(reading, calendar: Self.calendar)
+        }
+
+        // 上个月留下很多，总量超过 100 GB。
+        if self == .big {
+            for (day, usedMB) in [(13, 320.0), (14, 930.0)] {
+                let parts = UsageParts(carried: .init(totalMB: 87.4 * 1024, usedMB: usedMB),
+                                       plan: .init(totalMB: 100 * 1024, usedMB: 0))
+                let reading = UsageReading(totalMB: 187.4 * 1024, usedMB: usedMB, takenAt: Self.date(day, 23, 30), parts: parts)
+                usage.reading = reading
+                usage.history.record(reading, calendar: Self.calendar)
+            }
+            return usage
         }
 
         // 前两个月的总用量。
@@ -74,7 +96,7 @@ enum DemoScenario: String, CaseIterable {
 
     var status: FetchStatus {
         switch self {
-        case .normal, .low:
+        case .normal, .low, .big:
             return FetchStatus(lastAttemptAt: now, report: FetchReport(
                 step: .consumption, cause: .ok, statusCode: 200,
                 receivedFields: ["bundles", "bundles[].data", "dataConsumeAll", "dataConsumeRoamingRlah", "dataFlat"]))

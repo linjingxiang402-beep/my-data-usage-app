@@ -10,16 +10,21 @@ struct WidgetPictureTests {
     private static let medium = CGSize(width: 364, height: 170)
     private static let lockWide = CGSize(width: 172, height: 76)
     private static let lockRing = CGSize(width: 76, height: 76)
+    private static let noon = Date(timeIntervalSince1970: 1_799_928_000)
+    private static let night = noon.addingTimeInterval(10 * 3600)
 
-    @Test(arguments: [DemoScenario.normal, .low, .stale], [ColorScheme.light, .dark])
+    @Test(arguments: [DemoScenario.normal, .low, .stale, .big], [ColorScheme.light, .dark])
     func 画出小组件(_ demo: DemoScenario, _ scheme: ColorScheme) throws {
         let state = SavedState(hasAccount: true, usage: demo.usage, status: demo.status, loginState: .open, now: demo.now)
         let summary = try #require(state.summary)
         let name = "\(demo.rawValue)-\(scheme == .dark ? "深色" : "浅色")"
+        // 深海只看时间和天气，不看手机是浅色还是深色。
+        let sky = SeaSky(at: scheme == .dark ? Self.night : Self.noon, place: .spain, weather: nil)
         try save(SmallUsageView(summary: summary), Self.small, scheme, "小组件-小号-\(name)")
         try save(MediumUsageView(summary: summary), Self.medium, scheme, "小组件-中号-\(name)")
         for (size, isWide, title) in [(Self.small, false, "小号"), (Self.medium, true, "中号")] {
-            try save(SeaWidgetView(summary: summary, isWide: isWide).background { SeaWidgetBackground(summary: summary) },
+            try save(SeaWidgetView(summary: summary, sky: sky, isWide: isWide)
+                .background { SeaWidgetBackground(summary: summary, sky: sky) },
                      size, scheme, "深海-\(title)-\(name)", padding: 0)
             try save(TilesWidgetView(summary: summary, isWide: isWide)
                 .background { if !isWide { Rectangle().fill(TilesWidgetView.fill(summary)) } },
@@ -38,6 +43,40 @@ struct WidgetPictureTests {
         let summary = try #require(state.summary)
         try save(LockScreenUsageView(summary: summary), Self.lockWide, .dark, "锁屏-长方形-\(demo.rawValue)", padding: 4)
         try save(LockScreenRingView(summary: summary), Self.lockRing, .dark, "锁屏-圆形-\(demo.rawValue)", padding: 4)
+    }
+
+    /// 九张事先算好的海都要在安装包里，少一张就会只剩底色。
+    @Test(arguments: ["SeaDay", "SeaDusk", "SeaNight", "SeaDayCloudy", "SeaNightCloudy",
+                      "SeaDayRain", "SeaNightRain", "SeaDaySnow", "SeaNightSnow"])
+    func 每种天气的海都有图(_ name: String) throws {
+        #expect(UIImage(named: name) != nil)
+        let state = SavedState(hasAccount: true, usage: DemoScenario.big.usage, status: DemoScenario.big.status,
+                               loginState: .open, now: DemoScenario.big.now)
+        let summary = try #require(state.summary)
+        var sky = SeaSky()
+        sky.night = name.contains("Night") ? 1 : 0
+        sky.dusk = name.contains("Dusk") ? 1 : 0
+        sky.cloud = name.contains("Cloudy") ? 1 : 0.2
+        sky.rain = name.contains("Rain") ? 0.7 : 0
+        sky.snow = name.contains("Snow") ? 0.7 : 0
+        #expect(sky.pictureName == name)
+        try save(SeaWidgetView(summary: summary, sky: sky, isWide: true)
+            .background { SeaWidgetBackground(summary: summary, sky: sky) }, Self.medium, .light, "天气-\(name)", padding: 0)
+    }
+
+    @Test(arguments: [DemoScenario.big, .low, .stale])
+    func 画出灵动岛和锁屏(_ demo: DemoScenario) throws {
+        let state = SavedState(hasAccount: true, usage: demo.usage, status: demo.status, loginState: .open, now: demo.now)
+        let content = IslandContent(try #require(state.summary), sky: SeaSky())
+        // 系统规定锁屏上最高 160。
+        try save(IslandLockView(content: content), CGSize(width: 408, height: 148), .dark, "锁屏-实时活动-\(demo.rawValue)", padding: 0)
+        try save(HStack {
+            IslandRing(content: content)
+            Spacer()
+            Text(content.compact)
+                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .foregroundStyle(content.color)
+        }.background(.black), CGSize(width: 250, height: 37), .dark, "灵动岛-收起-\(demo.rawValue)", padding: 8)
     }
 
     @Test func 画出没登录的小组件() throws {

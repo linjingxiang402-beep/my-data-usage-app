@@ -24,6 +24,8 @@ struct HomeView: View {
     @State private var asksToClear = false
     @State private var clearFailed = false
     @State private var alertsFailed = false
+    @State private var weatherFailed = false
+    @State private var islandFailed = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -32,11 +34,11 @@ struct HomeView: View {
             }
             .background { backdrop }
             .toolbar { toolbar }
-            .toolbarColorScheme(style == .rings ? .dark : nil, for: .navigationBar)
+            .toolbarColorScheme(style.barScheme(model.sky), for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: Detail.self) { detail in
                 if let summary = model.state.summary {
-                    DetailPage(detail: detail, summary: summary, style: style, isNight: isNight,
+                    DetailPage(detail: detail, summary: summary, style: style, sky: model.sky,
                                isMoving: scenePhase == .active && !isStill)
                         .navigationTransition(.zoom(sourceID: detail, in: space))
                 }
@@ -62,6 +64,16 @@ struct HomeView: View {
         } message: {
             Text("请到 iPhone 的「设置」→「通知」→「我的流量」里允许通知，再回来打开这个开关。")
         }
+        .alert("灵动岛没有打开", isPresented: $islandFailed) {
+            Button("好") {}
+        } message: {
+            Text("请到 iPhone 的「设置」→「我的流量」里打开「实时活动」，再回来打开这个开关。")
+        }
+        .alert("天气没有打开", isPresented: $weatherFailed) {
+            Button("好") {}
+        } message: {
+            Text("请到 iPhone 的「设置」→「隐私与安全性」→「定位服务」→「我的流量」里选「使用 App 期间」，再回来打开这个开关。")
+        }
         .alert("没有清除干净", isPresented: $clearFailed) {
             Button("好") {}
         } message: {
@@ -74,10 +86,21 @@ struct HomeView: View {
             if phase == .background { BackgroundRefresh.schedule() }
             guard phase == .active else { return }
             Task { await model.appear() }
+            Task { await model.updateWeather(asks: style == .sea) }
+        }
+        .onChange(of: style) { _, new in
+            Task { await model.updateWeather(asks: new == .sea) }
+        }
+        .task(id: scenePhase) {
+            // App 一直开着时，太阳也要跟着走。
+            while scenePhase == .active, (try? await Task.sleep(for: .seconds(60))) != nil {
+                await model.minutePassed()
+            }
         }
         #if DEBUG
         .onAppear {
             sheet = UserDefaults.standard.string(forKey: "sheet").flatMap(Sheet.init(rawValue:))
+            if model.isDemo { Task { await model.showIsland() } }
             path = UserDefaults.standard.string(forKey: "open").flatMap(Detail.init(rawValue:)).map { [$0] } ?? []
         }
         #endif
@@ -100,8 +123,14 @@ struct HomeView: View {
                         .entrance(1)
                 }
                 if model.state.hasAccount {
-                    alertCard
+                    islandCard
                         .entrance(6)
+                    alertCard
+                        .entrance(7)
+                }
+                if style == .sea {
+                    weatherCard
+                        .entrance(8)
                 }
             }
             .padding(.horizontal, 16)
@@ -135,6 +164,16 @@ struct HomeView: View {
                 .onTapGesture { place in
                     // 左右各有 16 点的边距。
                     sea.splash(at: Double(place.x / 408))
+                }
+                .overlay(alignment: .topLeading) {
+                    if let weather = model.weather {
+                        Label(weather.line, systemImage: weather.icon(isNight: model.sky.night > 0.35))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(hasDarkTop ? Color.white : Color(hex: 0x0B2A55))
+                            .padding(.leading, 8)
+                            .accessibilityLabel("当地天气：\(weather.line)")
+                            .entrance(0)
+                    }
                 }
         case .tiles:
             if let summary = model.state.summary {
@@ -184,7 +223,6 @@ struct HomeView: View {
         222 + 170 * (1 - CGFloat(model.state.summary?.remainingFraction ?? 1))
     }
 
-    private var isNight: Bool { systemScheme == .dark }
     private var isLow: Bool { model.state.summary?.isLow == true }
 
     private var backdrop: some View {
@@ -193,7 +231,7 @@ struct HomeView: View {
             case .sea:
                 // 万一画不出海，也有个底色，白字不会看不见。
                 LinearGradient(colors: [Color(hex: 0x1F74D6), Color(hex: 0x06225F)], startPoint: .top, endPoint: .bottom)
-                SeaView(sea: sea, surface: surface, isNight: isNight, isLow: isLow,
+                SeaView(sea: sea, surface: surface, sky: model.sky,
                         isMoving: scenePhase == .active && path.isEmpty && !isStill)
                     .transition(.opacity)
             case .tiles:
@@ -227,8 +265,8 @@ struct HomeView: View {
 
     private var hasDarkTop: Bool {
         switch style {
-        case .sea: return isNight
-        case .tiles: return isNight
+        case .sea: return model.sky.isDark
+        case .tiles: return systemScheme == .dark
         case .rings: return true
         }
     }
@@ -315,6 +353,42 @@ struct HomeView: View {
             }
         }
         .tint(.green)
+        .card()
+    }
+
+    private var islandCard: some View {
+        Toggle(isOn: Binding(get: { model.islandOn },
+                             set: { isOn in Task { islandFailed = !(await model.setIsland(isOn)) } })) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("灵动岛")
+                    .font(.headline)
+                Text("回到桌面后，灵动岛和锁屏上一直显示还剩多少。苹果规定一次最多 8 小时，打开一次 App 就重新计时。")
+                    .font(.footnote)
+                    .faint()
+            }
+        }
+        .tint(.green)
+        .card()
+    }
+
+    private var weatherCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle(isOn: Binding(get: { model.followsWeather },
+                                 set: { isOn in Task { weatherFailed = !(await model.setFollowsWeather(isOn)) } })) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("海面跟着当地天气")
+                        .font(.headline)
+                    Text("你那里下雨，海上就下雨。只用大概的位置，只用来查天气。关掉后只跟着时间变。")
+                        .font(.footnote)
+                        .faint()
+                }
+            }
+            .tint(.green)
+            Link("天气数据来自 Open-Meteo.com", destination: URL(string: "https://open-meteo.com/")!)
+                .font(.caption)
+                .underline()
+                .faint()
+        }
         .card()
     }
 
