@@ -24,6 +24,7 @@ sources = %w[Core Shared App Widget Tests/AppTests].to_h do |folder|
   [folder, files]
 end
 assets = project['App'].new_file('Assets.xcassets')
+pictures = project['Shared'].new_file('Pictures.xcassets')
 project['App'].new_file('Info.plist')
 project['App'].new_file('App.entitlements')
 project['Widget'].new_file('Info.plist')
@@ -34,8 +35,9 @@ widget = project.new_target(:app_extension, 'DataUsageWidget', :ios, IOS, nil, :
 tests = project.new_target(:unit_test_bundle, 'AppTests', :ios, IOS, nil, :swift)
 
 app.add_file_references(sources['Core'] + sources['Shared'] + sources['App'])
-app.add_resources([assets])
+app.add_resources([assets, pictures])
 widget.add_file_references(sources['Core'] + sources['Shared'] + sources['Widget'])
+widget.add_resources([pictures])
 tests.add_file_references(sources['Tests/AppTests'])
 
 app.add_dependency(widget)

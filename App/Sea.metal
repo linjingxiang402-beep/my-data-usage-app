@@ -1,23 +1,36 @@
-// 海水。每个像素自己算颜色：水面以上是天空和远处的海，水面以下是水、阳光和气泡。
-// 坐标单位和界面一样是点，左上角是原点，往下是正。
 #include <metal_stdlib>
 using namespace metal;
+
+// 真实的海：不是画出来的，是按光在水里怎么走算出来的。
+//   第一步 waveMap  把几十个浪加起来，得到这一刻水面的高低
+//   第二步 lightMap 水面把阳光聚成一张晃动的亮网
+//   第三步 seaFragment 每个点看出去：水面以上是天和远处的海，水面以下是抬头看到的水面和光束
 
 // 顺序和 Sea.swift 里的 SeaInput 一样。
 struct SeaInput {
     float2 size;
     float scale;
     float time;
-    float surface;   // 水面的平均高度
-    float tilt;      // 水面和手机底边的夹角
+    float surface;
+    float tilt;
     float night;
-    float low;       // 1 表示流量快用完了，天变成红色
+    float low;
 };
 
+constexpr sampler wrap(filter::linear, mip_filter::linear, address::repeat);
+
+// 一米在屏幕上有多少点；一块海浪图有几米宽，和 OceanWaves.size 一样。
+constant float metre = 300.0;
+constant float tile = 2.6;
+// 眼睛：水面以上看的是海平线，水面以下是往上看水面。
+constant float eyeAbove = 0.15;
+constant float eyeBelow = 1.15;
+constant float eyeBack = 1.12;
+
 static float random1(float2 p) {
-    p = fract(p * float2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
+    float3 q = fract(float3(p.x, p.y, p.x) * 0.1031);
+    q += dot(q, float3(q.y, q.z, q.x) + 33.33);
+    return fract((q.x + q.y) * q.z);
 }
 
 static float noise1(float2 p) {
@@ -29,115 +42,97 @@ static float noise1(float2 p) {
 }
 
 static float cloudy(float2 p) {
-    return noise1(p) * 0.55 + noise1(p * 2.03 + 7.1) * 0.3 + noise1(p * 4.1 + 3.7) * 0.15;
-}
-
-// 阳光透过水波，在水里形成的一张亮网。
-static float lightNet(float2 uv, float t) {
-    float2 p = fract(uv) * 6.2832 - 250.0;
-    float2 i = p;
-    float c = 1.0;
-    for (int n = 0; n < 4; n++) {
-        float s = t * (1.0 - 3.5 / float(n + 1));
-        i = p + float2(cos(s - i.x) + sin(s + i.y), sin(s - i.y) + cos(s + i.x));
-        float a = sin(i.x + s);
-        float b = cos(i.y + s);
-        c += 200.0 * abs(a * b) / max(length(float2(p.x * b, p.y * a)), 0.0001);
+    float sum = 0.0;
+    float size = 0.5;
+    for (int n = 0; n < 5; n++) {
+        sum += noise1(p) * size;
+        p = float2(p.x * 1.6 + p.y * 1.2, p.y * 1.6 - p.x * 1.2) + 3.1;
+        size *= 0.5;
     }
-    return pow(abs(1.17 - pow(c / 4.0, 1.4)), 8.0);
+    return sum;
 }
 
-// q 是相对海平线的位置，往上是负数。
-static float3 skyColor(float2 q, float2 sun, float time, float night, float low) {
-    float v = clamp((q.y + 260.0) / 260.0, 0.0, 1.0);
-    float3 day = mix(float3(0.36, 0.62, 0.90), float3(0.93, 0.84, 0.74), pow(v, 1.5));
-    float3 alarm = mix(float3(0.45, 0.24, 0.38), float3(1.0, 0.52, 0.34), pow(v, 1.3));
-    float3 dark = mix(float3(0.02, 0.04, 0.12), float3(0.10, 0.17, 0.34), pow(v, 1.6));
-    float3 color = mix(mix(day, alarm, low), dark, night);
+// 太阳（晚上是月亮）在哪个方向。
+static float3 sunDirection(float night, float low) {
+    return normalize(mix(mix(float3(0.34, 0.30, 1.0), float3(0.20, 0.085, 1.0), low), float3(0.32, 0.30, 1.0), night));
+}
 
-    float cloud = smoothstep(0.50, 0.82, cloudy(float2(q.x / 120.0 + time * 0.012, q.y / 34.0)));
-    cloud *= smoothstep(-260.0, -60.0, q.y) * 0.55;
-    color = mix(color, mix(float3(1.0, 0.95, 0.90), float3(0.22, 0.28, 0.44), night), cloud);
+static float3 sunColor(float night, float low) {
+    return mix(mix(float3(1.0, 0.90, 0.74), float3(1.0, 0.46, 0.17), low), float3(0.10, 0.13, 0.19), night);
+}
 
-    float d = length(q - sun);
-    float3 glow = mix(float3(1.0, 0.80, 0.52), float3(0.86, 0.92, 1.0), night);
-    color += glow * (0.55 * exp(-d / 46.0) + 0.28 * exp(-d / 130.0));
-    color = mix(color, mix(float3(1.0, 0.97, 0.86), glow, night), (1.0 - smoothstep(25.0, 30.0, d)) * (1.0 - cloud * 0.4));
+// 天空的颜色，不含云和太阳本身。都是线性的亮度，最后才转成屏幕颜色。
+static float3 skyLight(float3 d, float3 sun, float night, float low) {
+    float up = clamp(d.y, 0.0, 1.0);
+    float horizon = exp(-up * 5.5);
+    float3 day = mix(float3(0.10, 0.25, 0.58), float3(0.56, 0.72, 0.88), horizon);
+    float3 dusk = mix(float3(0.13, 0.14, 0.30), float3(0.95, 0.42, 0.20), exp(-up * 4.2));
+    float3 dark = mix(float3(0.0025, 0.005, 0.016), float3(0.016, 0.028, 0.055), horizon);
+    float3 color = mix(mix(day, dusk, low), dark, night);
+    float c = max(0.0, dot(d, sun));
+    float3 tint = sunColor(night, low);
+    return color + tint * (0.16 * pow(c, 8.0) + 0.45 * pow(c, 70.0) + 1.6 * pow(c, 600.0) + 5.0 * pow(c, 4000.0));
+}
 
+static float3 fullSky(float3 d, float3 sun, float time, float night, float low) {
+    float3 color = skyLight(d, sun, night, low);
+    float c = max(0.0, dot(d, sun));
+    // 云铺在高处的一个平面上，越远越密。
+    float2 p = d.xz / (max(d.y, 0.0) + 0.10);
+    float density = cloudy(p * 1.15 + float2(time * 0.006, 2.3));
+    float cover = smoothstep(0.50, 0.80, density) * smoothstep(0.0, 0.05, d.y);
+    float lit = cloudy(p * 1.15 + float2(time * 0.006, 2.3) + sun.xz * 0.16);
+    float shade = clamp(0.62 + (density - lit) * 2.6, 0.25, 1.15);
+    float3 cloud = mix(mix(float3(0.95, 0.96, 1.0), float3(1.1, 0.52, 0.32), low), float3(0.030, 0.036, 0.052), night);
+    cloud = cloud * shade + sunColor(night, low) * pow(c, 24.0) * 0.8;
+    color = mix(color, cloud, cover * 0.72);
+    // 太阳太亮，看起来就是一团白光。
+    color += sunColor(night, low) * mix(mix(30.0, 22.0, low), 9.0, night) * smoothstep(mix(0.9988, 0.99945, night), mix(0.9999, 0.99965, night), c) * (1.0 - cover * 0.6);
     if (night > 0.5) {
-        float2 cell = floor(q / 22.0);
+        float2 q = d.xy * 190.0;
+        float2 cell = floor(q);
         float r = random1(cell);
-        float2 o = (float2(random1(cell + 3.0), random1(cell + 9.0)) - 0.5) * 16.0;
-        float star = 1.0 - smoothstep(0.2, 1.3, length(fract(q / 22.0) * 22.0 - 11.0 - o));
-        color += step(0.80, r) * star * (0.5 + 0.5 * sin(time * 2.0 + r * 90.0)) * (1.0 - v * 0.7);
+        float2 o = (float2(random1(cell + 31.0), random1(cell + 77.0)) - 0.5) * 0.7;
+        float star = (1.0 - smoothstep(0.02, 0.13, length(fract(q) - 0.5 - o))) * step(0.93, r);
+        color += star * (r - 0.92) * 9.0 * (0.7 + 0.3 * sin(time * 2.0 + r * 900.0)) * (1.0 - cover);
     }
     return color;
 }
 
-// 手机歪着时，q 是转回真实水平方向以后的位置。
-static float3 farSea(float2 q, float horizon, float2 sun, float time, float night, float low) {
-    float k = (q.y - horizon) / 30.0;
-    float near = 1.0 / (k * 1.6 + 0.16);
-    float ripple = cloudy(float2(q.x * 0.055 * near + time * 0.25, near * 9.0 - time * 0.5));
-    float glint = noise1(float2(q.x * 0.16 * near - time * 0.4, near * 17.0 + time * 0.8));
-    float3 color = mix(float3(0.45, 0.74, 0.90), float3(0.07, 0.44, 0.72), clamp(k, 0.0, 1.0));
-    color = mix(color, float3(0.55, 0.36, 0.42), low * 0.5);
-    color = mix(color, float3(0.04, 0.10, 0.24), night * 0.9);
-    color += (ripple - 0.5) * 0.30 * (1.0 - night * 0.6);
-    float path = exp(-abs(q.x - sun.x) / (26.0 + k * 46.0));
-    return color + mix(float3(1.0, 0.78, 0.5), float3(0.8, 0.88, 1.0), night) * path * smoothstep(0.52, 0.80, glint) * 1.1;
+// x 是高度，yz 是两个方向的坡度。用两层不同大小、不同方向的浪，看不出重复。
+static float3 waves(texture2d<float> map, float2 p, float level0) {
+    float4 a = map.sample(wrap, p / tile, level(level0));
+    float2 q = float2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8);
+    float4 b = map.sample(wrap, q / (tile * 3.7) + 0.37, level(max(0.0, level0 - 1.9)));
+    float2 slope = float2(b.y * 0.8 + b.z * 0.6, b.z * 0.8 - b.y * 0.6);
+    return float3(a.x + b.x * 1.5, a.yz + slope * 0.57);
 }
 
-static float3 bubbles(float2 p, float time, float depth) {
-    float3 light = float3(0.0);
-    for (int layer = 0; layer < 2; layer++) {
-        float cellSize = layer == 0 ? 96.0 : 58.0;
-        float2 b = float2(p.x, p.y + time * (layer == 0 ? 17.0 : 10.0)) / cellSize;
-        float2 cell = floor(b);
-        float r = random1(cell + float(layer) * 17.0);
-        if (r > 0.62) {
-            float2 o = (float2(random1(cell + 2.0), random1(cell + 5.0)) - 0.5) * cellSize * 0.6;
-            o.x += sin(time * 1.1 + r * 40.0) * 4.0;
-            float2 e = (fract(b) - 0.5) * cellSize - o;
-            float radius = (layer == 0 ? 5.5 : 2.6) * (0.5 + r * 0.7);
-            float l = length(e);
-            float inside = 1.0 - smoothstep(radius - 1.1, radius, l);
-            float rim = inside * smoothstep(radius * 0.45, radius, l);
-            float shine = 1.0 - smoothstep(0.0, radius * 0.35, length(e + radius * 0.35));
-            light += float3(0.8, 0.96, 1.0) * (rim * 0.5 + shine * 0.6 + inside * 0.06);
-        }
-    }
-    return light * smoothstep(4.0, 40.0, depth) * exp(-depth / 620.0);
+// 更细的小波纹，只影响反光，不影响水面高低。
+static float2 fineSlope(texture2d<float> map, float2 p, float level0) {
+    float2 q = float2(p.x * 0.28 + p.y * 0.96, p.y * 0.28 - p.x * 0.96);
+    float2 c = map.sample(wrap, q / (tile * 0.27) + 0.61, level(level0 + 1.9)).yz;
+    return float2(c.x * 0.28 - c.y * 0.96, c.x * 0.96 + c.y * 0.28) * 0.30;
 }
 
-static float3 waterColor(float2 p, float depth, float middle, float sunX, float time, float tilt, float night) {
-    float k = depth / 640.0;
-    float3 color = mix(float3(0.13, 0.66, 0.84), float3(0.05, 0.45, 0.78), smoothstep(0.0, 0.14, k));
-    color = mix(color, float3(0.035, 0.28, 0.62), smoothstep(0.10, 0.42, k));
-    color = mix(color, float3(0.015, 0.11, 0.34), smoothstep(0.38, 1.0, k));
-    color = mix(color, float3(0.008, 0.05, 0.17), smoothstep(0.95, 1.7, k));
-    color = mix(color, color * float3(0.34, 0.42, 0.62), night);
+static float3 filmic(float3 x) {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
 
-    // 一束束照进水里的光。
-    float angle = (p.x - middle - sunX * 0.7) / (depth + 230.0) + tilt * 0.6;
-    float ray = noise1(float2(angle * 15.0 + time * 0.10, time * 0.12)) * noise1(float2(angle * 33.0 - time * 0.16, 4.0 + time * 0.07));
-    ray = smoothstep(0.05, 0.75, ray) * 0.34 * exp(-depth / 270.0) * (1.0 - night * 0.45);
-    color += mix(float3(0.55, 0.88, 1.0), float3(0.35, 0.5, 0.8), night) * ray;
+// 光在水里走得越远，红色越少，最后只剩蓝色。
+constant float3 absorb = float3(1.25, 0.42, 0.30);
 
-    if (depth < 700.0) {
-        float2 uv = float2(p.x / 230.0 + sin(depth * 0.012 + time * 0.2) * 0.03, (depth + 40.0) / 170.0);
-        color += float3(0.6, 0.95, 1.0) * lightNet(uv, time * 0.42 + 23.0) * 0.30 * exp(-depth / 170.0) * (1.0 - night * 0.6);
-    }
-    if (depth < 160.0) {
-        // 从水下看水面，是一道道横着的亮纹。
-        float under = cloudy(float2(p.x / 46.0 + time * 0.22, depth / 7.0 - time * 0.35));
-        color += float3(0.75, 0.97, 1.0) * smoothstep(0.45, 0.85, under) * 0.55 * exp(-depth / 26.0) * (1.0 - night * 0.6);
-    }
-    color += bubbles(p, time, depth);
-
-    float edge = 1.0 - night * 0.62;
-    color = mix(color, float3(0.86, 0.98, 1.0), exp(-depth / 1.7) * 0.85 * edge);
-    return color + float3(0.5, 0.8, 0.9) * exp(-depth / 7.0) * 0.35 * edge;
+static float3 deepLight(float depth, float3 d, float3 sun, float night, float low) {
+    float3 body = mix(float3(0.012, 0.190, 0.330), float3(0.020, 0.115, 0.185), low);
+    float3 light = body * exp(-max(depth, 0.0) * float3(2.4, 1.12, 0.66));
+    // 再深也留一点蓝，不会变成全黑。
+    light += float3(0.0008, 0.0085, 0.0320) * (1.0 - exp(-max(depth, 0.0)));
+    // 朝着太阳的方向更亮一些。
+    float3 s = normalize(float3(sun.x * 0.72, 0.75, sun.z * 0.62));
+    float c = max(0.0, dot(d, s));
+    light *= 0.62 + 0.75 * pow(c, 3.0) + 1.3 * pow(c, 18.0);
+    light *= mix(1.0, 0.42, smoothstep(0.1, -0.9, d.y));
+    return light * mix(1.0, 0.16, night);
 }
 
 vertex float4 seaVertex(uint id [[vertex_id]]) {
@@ -145,36 +140,213 @@ vertex float4 seaVertex(uint id [[vertex_id]]) {
     return float4(id == 1 ? 3.0 : -1.0, id == 2 ? 3.0 : -1.0, 0.0, 1.0);
 }
 
+// 第一步：把几十个浪加起来，存成一张可以无限拼接的图。
+fragment float4 waveMap(float4 position [[position]], constant float4 *wave [[buffer(0)]]) {
+    float2 p = position.xy / 256.0;
+    float3 sum = float3(0.0);
+    float2 curve = float2(0.0);
+    for (int n = 0; n < 72; n++) {
+        float4 w = wave[n];
+        float a = (w.x * p.x + w.y * p.y) * 6.2831853 + w.w;
+        float s = sin(a) * w.z;
+        float c = cos(a) * w.z;
+        // 浪尖比浪谷尖一些，真的水就是这样。
+        sum += float3(s, c * w.x * 6.2831853 / tile, c * w.y * 6.2831853 / tile);
+    }
+    return float4(sum, 1.0);
+}
+
+// 第二步：水面像无数个小透镜，把阳光聚成一张晃动的亮网。
+fragment float4 lightMap(float4 position [[position]], texture2d<float> map [[texture(0)]]) {
+    float2 q = position.xy / 512.0 * tile;
+    float deep = 0.62 * 0.25;
+    float2 p = q;
+    for (int n = 0; n < 5; n++) {
+        p = q + deep * map.sample(wrap, p / tile, level(0.0)).yz;
+    }
+    float e = tile / 256.0;
+    float2 dx = map.sample(wrap, (p + float2(e, 0.0)) / tile, level(0.0)).yz - map.sample(wrap, (p - float2(e, 0.0)) / tile, level(0.0)).yz;
+    float2 dz = map.sample(wrap, (p + float2(0.0, e)) / tile, level(0.0)).yz - map.sample(wrap, (p - float2(0.0, e)) / tile, level(0.0)).yz;
+    float k = deep / (2.0 * e);
+    float area = (1.0 - k * dx.x) * (1.0 - k * dz.y) - k * k * dx.y * dz.x;
+    return float4(min(1.0 / max(abs(area), 0.06), 9.0), 0.0, 0.0, 1.0);
+}
+
 fragment half4 seaFragment(float4 position [[position]],
                            constant SeaInput &s [[buffer(0)]],
-                           constant float *heights [[buffer(1)]]) {
+                           constant float *heights [[buffer(1)]],
+                           texture2d<float> map [[texture(0)]],
+                           texture2d<float> net [[texture(1)]]) {
     float2 p = position.xy / s.scale;
     float middle = s.size.x * 0.5;
+    // 转回真实的水平方向，再换成米，往上是正。
+    float2 r = float2(p.x - middle, p.y - s.surface);
+    float ca = cos(s.tilt);
+    float sa = sin(s.tilt);
+    float2 q = float2(r.x * ca + r.y * sa, r.x * sa - r.y * ca) / metre;
+
+    // 手机晃动激起的波纹，只在靠近屏幕的地方有。
     float f = clamp(p.x / s.size.x, 0.0, 1.0) * 63.0;
     int left = int(f);
-    float depth = p.y - s.surface - mix(heights[left], heights[min(left + 1, 63)], f - float(left));
+    float splash = -mix(heights[left], heights[min(left + 1, 63)], f - float(left)) / metre;
+    float2 shift = float2(0.0, s.time * 0.05);
+    float line = waves(map, float2(q.x, 0.0) + shift, 0.0).x + splash;
+    float depth = line - q.y;
 
-    float2 sun = float2(104.0, -92.0);
+    float3 sun = sunDirection(s.night, s.low);
     float3 color = float3(0.0);
-    if (depth > 0.0) {
-        color = waterColor(p, depth, middle, sun.x, s.time, s.tilt, s.night);
-    }
-    if (depth < 1.2) {
-        float ca = cos(s.tilt);
-        float sa = sin(s.tilt);
-        float2 r = float2(p.x - middle, p.y - s.surface);
-        float2 q = float2(r.x * ca + r.y * sa, r.y * ca - r.x * sa);
-        float horizon = -30.0;
-        float3 above = skyColor(q - float2(0.0, horizon), sun - float2(0.0, horizon), s.time, s.night, s.low);
-        if (q.y > horizon) {
-            above = mix(above, farSea(q, horizon, sun, s.time, s.night, s.low), smoothstep(0.0, 1.5, q.y - horizon));
+    float grain = fract(52.9829189 * fract(dot(position.xy, float2(0.06711056, 0.00583715))));
+    float pixel = 1.0 / (metre * s.scale);
+
+    if (depth < 0.0) {
+        float3 d = normalize(float3(q.x, q.y - eyeAbove, eyeBack));
+        // 先往前走，看会不会碰到浪。
+        float hit = -1.0;
+        float top = 0.15;
+        if (d.y < 0.02) {
+            float from = q.y > top ? (top - q.y) / min(d.y, -0.0001) : 0.0;
+            float to = d.y < -0.0005 ? min((-top - q.y) / d.y, 60.0) : 60.0;
+            float before = 0.02;
+            float t = from;
+            float last = from;
+            for (int n = 0; n < 18; n++) {
+                float u = float(n + 1) / 18.0;
+                t = from + (to - from) * u * u;
+                float3 a = float3(q.x, q.y, 0.0) + d * t;
+                float level0 = clamp(log2(max(t * pixel * 3.0 / (tile / 256.0) * 1.6, 1.0)), 0.0, 6.0);
+                float gap = a.y - waves(map, a.xz + shift, level0).x - splash * exp(-a.z * 3.0);
+                if (gap < 0.0) {
+                    hit = mix(last, t, before / (before - gap));
+                    break;
+                }
+                before = gap;
+                last = t;
+            }
+            // 往下看一定会看到水。
+            if (hit < 0.0 && d.y < -0.0005) { hit = to; }
         }
-        float n = cloudy(float2(p.x / 26.0 + s.time * 0.5, s.time * 0.45));
-        float foam = (1.0 - smoothstep(0.0, 1.0 + n * 7.0, -depth)) * smoothstep(0.30, 0.80, n);
-        above = mix(above, mix(float3(1.0), float3(0.55, 0.70, 0.95), s.night), foam * 0.8);
-        color = mix(above, color, smoothstep(0.0, 1.2, depth));
+        if (hit >= 0.0) {
+            float3 a = float3(q.x, q.y, 0.0) + d * hit;
+            // 越远的浪越小，看不清单个的浪，只剩粗糙的反光。
+            float level0 = clamp(log2(max(hit * pixel * 2.2 / (tile / 256.0), 1.0)), 0.0, 7.0);
+            float3 w = waves(map, a.xz + shift, level0);
+            float2 fine = fineSlope(map, a.xz + shift, level0);
+            float3 n = normalize(float3(-w.y - fine.x, 1.0, -w.z - fine.y));
+            float facing = max(dot(n, -d), 0.0);
+            float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
+            float3 m = reflect(d, n);
+            // 远处看到的都是浪朝着我们的那一面，照出来的是更高处的天空。
+            m.y = abs(m.y) + 0.03 + 0.055 * level0;
+            m = normalize(m);
+            float3 mirror = skyLight(m, sun, s.night, s.low);
+            float rough = 0.05 + 0.05 * level0;
+            float3 h = normalize(sun - d);
+            float nh = max(dot(n, h), 0.0);
+            float a2 = rough * rough;
+            float gg = nh * nh * (a2 * a2 - 1.0) + 1.0;
+            float glint = a2 * a2 / (3.1416 * gg * gg) * 0.055;
+            mirror += sunColor(s.night, s.low) * min(glint, 26.0);
+            float3 body = mix(float3(0.006, 0.070, 0.115), float3(0.016, 0.045, 0.075), s.low) * mix(1.0, 0.05, s.night);
+            // 浪尖薄，光能透过来，带一点绿。
+            float thin = clamp(w.x * 14.0 + 0.35, 0.0, 1.0);
+            body += mix(float3(0.01, 0.16, 0.15), float3(0.10, 0.08, 0.05), s.low) * thin * thin * 0.55 * mix(1.0, 0.05, s.night);
+            color = mix(body, mirror, fresnel);
+            float3 far = skyLight(normalize(float3(d.x, 0.01, d.z)), sun, s.night, s.low);
+            color = mix(color, far, (1.0 - exp(-hit * 0.022)) * 0.8);
+        } else {
+            color = fullSky(normalize(float3(d.x, max(d.y, 0.002), d.z)), sun, s.time, s.night, s.low);
+        }
+    } else {
+        float3 d = normalize(float3(q.x, q.y + eyeBelow, eyeBack));
+        float3 eye = float3(q.x, q.y, 0.0);
+        float end = 9.0;
+        float3 above = float3(0.0);
+        bool sees = false;
+        if (d.y > 0.004) {
+            float t = -q.y / d.y;
+            float3 w = float3(0.0);
+            float level0 = 0.0;
+            // 水面不平，来回修正几次，找到真正碰到水面的地方。
+            for (int n = 0; n < 5; n++) {
+                float3 a = eye + d * t;
+                level0 = clamp(log2(max(t * pixel * 2.2 / (tile / 256.0) / max(d.y, 0.05) * 0.35, 1.0)), 0.0, 7.0);
+                w = waves(map, a.xz + shift, level0);
+                float goal = (w.x + splash * exp(-a.z * 3.0) - q.y) / d.y;
+                t = max(0.0, mix(t, goal, 0.75));
+            }
+            if (t < end) {
+                sees = true;
+                end = t;
+                float2 fine = fineSlope(map, eye.xz + d.xz * t + shift, level0);
+                float3 n = normalize(float3(w.y + fine.x, -1.0, w.z + fine.y));
+                float ci = max(dot(-d, n), 0.0);
+                float k = 1.0 - 1.777 * (1.0 - ci * ci);
+                // 从水里斜着看水面，它像一面镜子，照出深处的蓝色。
+                float3 m = reflect(d, n);
+                float3 mirror = deepLight(0.10, float3(m.x, -abs(m.y), m.z), sun, s.night, s.low) * (0.75 + 0.9 * (1.0 - abs(m.y)));
+                if (k > 0.0) {
+                    float3 o = normalize(1.333 * d + (1.333 * ci - sqrt(k)) * n);
+                    float ct = sqrt(k);
+                    float fresnel = 0.02 + 0.98 * pow(1.0 - min(ct, 1.0), 2.2);
+                    float3 sky = skyLight(normalize(float3(o.x, abs(o.y), o.z)), sun, s.night, s.low);
+                    float c = max(0.0, dot(o, sun));
+                    // 越靠近头顶，天越蓝越暗；斜着看到的是天边，最亮。
+                    sky = sky * float3(0.13, 0.50, 0.56) * (0.62 + 0.62 * exp(-abs(o.y) * 3.0));
+                    sky += sunColor(s.night, s.low) * (5.0 * pow(c, 500.0) + 0.55 * pow(c, 26.0));
+                    above = mix(sky, mirror, fresnel);
+                } else {
+                    above = mirror;
+                }
+            }
+        }
+        // 沿着视线一段段地看：水里的光被波浪聚成一束一束的。
+        float3 toSun = normalize(float3(sun.x * 0.62, 0.84, sun.z * 0.42));
+        float3 through = float3(1.0);
+        float3 fog = float3(0.0);
+        float beams = 0.0;
+        float far = min(end, 5.0);
+        float t0 = 0.0;
+        for (int n = 0; n < 16; n++) {
+            float u = (float(n) + grain) / 16.0;
+            float t = far * u * u + 0.02;
+            float3 a = eye + d * t;
+            float below = max(-a.y, 0.0);
+            float2 up = a.xz + toSun.xz / toSun.y * below + shift;
+            float bright = net.sample(wrap, up / tile, level(1.8 + below * 1.8 + t * 0.4)).x;
+            beams += (bright - 1.0) * exp(-t * 0.75 - below * 1.35) * (t - t0);
+            t0 = t;
+        }
+        float towards = pow(max(dot(d, toSun), 0.0), 2.0);
+        fog = deepLight(-q.y * 0.9 - d.y * 0.25, d, sun, s.night, s.low);
+        float3 ray = mix(mix(float3(0.10, 0.50, 0.62), float3(0.42, 0.34, 0.26), s.low), float3(0.006, 0.014, 0.024), s.night);
+        through = exp(-absorb * end * 1.15) * (1.0 - smoothstep(2.5, 8.5, end));
+        color = fog * (1.0 - through * 0.8) + (sees ? above * through : float3(0.0));
+        color += ray * beams * (0.35 + towards) * 0.55;
+        color = max(color, fog * 0.35);
+
+        // 水里飘着的小颗粒，近的大而模糊，远的小。
+        for (int n = 0; n < 3; n++) {
+            float z = 0.25 + float(n) * 0.35;
+            float2 c = (q + float2(d.x, d.y) * z) * (5.0 + float(n) * 3.0) + float2(s.time * 0.02, -s.time * (0.03 + float(n) * 0.01)) + float(n) * 7.7;
+            float2 cell = floor(c);
+            float r1 = random1(cell + float(n) * 19.0);
+            float2 o = (float2(random1(cell + 5.0), random1(cell + 11.0)) - 0.5) * 0.8;
+            float size = (0.010 + 0.018 * r1) * (1.0 + float(2 - n) * 0.5);
+            float dust = exp(-dot(fract(c) - 0.5 - o, fract(c) - 0.5 - o) / (size * size)) * step(0.74, r1);
+            color += ray * dust * (0.10 + 0.20 * r1) * exp(q.y * 1.7);
+        }
     }
-    // 加一点点杂点，深色的地方才不会出现一条条色带。
-    color += (random1(position.xy * 0.37) - 0.5) / 180.0;
+
+    // 水面贴着镜头的那一圈：先一道暗边，再一道亮边。
+    float edge = depth * metre;
+    float dark = exp(-pow((edge - 1.6) / 2.2, 2.0));
+    float shine = exp(-pow((edge - 5.2) / 2.6, 2.0));
+    float3 rim = skyLight(normalize(float3(q.x, 0.5, 1.0)), sun, s.night, s.low);
+    color *= 1.0 - 0.62 * dark;
+    color += rim * shine * 0.20;
+
+    color = filmic(color * mix(1.02, 1.5, s.night));
+    color = pow(color, float3(1.0 / 2.2));
+    color += (random1(position.xy) - 0.5) / 128.0;
     return half4(float4(clamp(color, 0.0, 1.0), 1.0));
 }

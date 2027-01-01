@@ -129,7 +129,7 @@ struct HomeView: View {
         switch style {
         case .sea:
             SeaHero(summary: model.state.summary, status: status)
-                .padding(.top, max(0, surface - top + 22))
+                .padding(.top, max(0, surface - top + 34))
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture { place in
@@ -227,7 +227,7 @@ struct HomeView: View {
 
     private var hasDarkTop: Bool {
         switch style {
-        case .sea: return isNight || isLow
+        case .sea: return isNight
         case .tiles: return isNight
         case .rings: return true
         }

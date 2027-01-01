@@ -13,6 +13,61 @@ private struct SeaInput {
     var low: Float = 0
 }
 
+/// 画海要用的显卡工具，整个 App 只准备一次。
+private struct SeaTools {
+    let queue: any MTLCommandQueue
+    let waveStep: any MTLRenderPipelineState
+    let lightStep: any MTLRenderPipelineState
+    let seaStep: any MTLRenderPipelineState
+    /// 这一刻水面的高低，和水面聚出来的光。
+    let waves: any MTLTexture
+    let light: any MTLTexture
+
+    init?(device: (any MTLDevice)?) {
+        guard let device, let queue = device.makeCommandQueue(), let library = device.makeDefaultLibrary() else { return nil }
+
+        func step(_ name: String, _ format: MTLPixelFormat) -> (any MTLRenderPipelineState)? {
+            let description = MTLRenderPipelineDescriptor()
+            description.vertexFunction = library.makeFunction(name: "seaVertex")
+            description.fragmentFunction = library.makeFunction(name: name)
+            description.colorAttachments[0].pixelFormat = format
+            return try? device.makeRenderPipelineState(descriptor: description)
+        }
+        func picture(_ size: Int, _ format: MTLPixelFormat) -> (any MTLTexture)? {
+            let description = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: size, height: size, mipmapped: true)
+            description.usage = [.renderTarget, .shaderRead]
+            description.storageMode = .private
+            return device.makeTexture(descriptor: description)
+        }
+        guard let waveStep = step("waveMap", .rgba16Float), let lightStep = step("lightMap", .r16Float),
+              let seaStep = step("seaFragment", .bgra8Unorm),
+              let waves = picture(256, .rgba16Float), let light = picture(512, .r16Float) else { return nil }
+        self.queue = queue
+        self.waveStep = waveStep
+        self.lightStep = lightStep
+        self.seaStep = seaStep
+        self.waves = waves
+        self.light = light
+    }
+
+    /// 画满一张图，再缩出几张小的，远处的水要用。
+    func fill(_ picture: any MTLTexture, using step: any MTLRenderPipelineState, in buffer: any MTLCommandBuffer,
+              prepare: (any MTLRenderCommandEncoder) -> Void) {
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = picture
+        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].storeAction = .store
+        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+        encoder.setRenderPipelineState(step)
+        prepare(encoder)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+        guard let shrink = buffer.makeBlitCommandEncoder() else { return }
+        shrink.generateMipmaps(for: picture)
+        shrink.endEncoding()
+    }
+}
+
 /// 手机往哪边歪。画水的时候才读，不画就关掉省电。
 @MainActor
 private final class Tilt {
@@ -55,8 +110,8 @@ final class Sea: NSObject, MTKViewDelegate {
     }
 
     fileprivate static let device = MTLCreateSystemDefaultDevice()
-    private static let queue = device?.makeCommandQueue()
-    private static let pipeline = makePipeline()
+    private static let tools = SeaTools(device: device)
+    private static let ocean = OceanWaves()
     fileprivate weak var view: MTKView?
 
     private var water = WaterSurface()
@@ -85,15 +140,6 @@ final class Sea: NSObject, MTKViewDelegate {
             Tilt.shared.stop()
         }
         self.isMoving = isMoving
-    }
-
-    private static func makePipeline() -> MTLRenderPipelineState? {
-        guard let device, let library = device.makeDefaultLibrary() else { return nil }
-        let description = MTLRenderPipelineDescriptor()
-        description.vertexFunction = library.makeFunction(name: "seaVertex")
-        description.fragmentFunction = library.makeFunction(name: "seaFragment")
-        description.colorAttachments[0].pixelFormat = .bgra8Unorm
-        return try? device.makeRenderPipelineState(descriptor: description)
     }
 
     /// 从上一帧走到这一帧。
@@ -135,8 +181,17 @@ final class Sea: NSObject, MTKViewDelegate {
         let speed = isCalm ? 60 : 120
         if view.preferredFramesPerSecond != speed { view.preferredFramesPerSecond = speed }
 
-        guard let pipeline = Self.pipeline, let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
-              let buffer = Self.queue?.makeCommandBuffer(),
+        guard let tools = Self.tools, let buffer = tools.queue.makeCommandBuffer() else { return }
+        let table = Self.ocean.table(at: water.time)
+        tools.fill(tools.waves, using: tools.waveStep, in: buffer) {
+            $0.setFragmentBytes(table, length: MemoryLayout<SIMD4<Float>>.stride * table.count, index: 0)
+        }
+        tools.fill(tools.light, using: tools.lightStep, in: buffer) {
+            $0.setFragmentTexture(tools.waves, index: 0)
+        }
+
+        // 屏幕的画布最后才要，拿得越晚越流畅。
+        guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         var input = SeaInput(size: SIMD2(Float(size.width), Float(size.height)),
                              scale: Float(view.drawableSize.width / size.width),
@@ -145,10 +200,12 @@ final class Sea: NSObject, MTKViewDelegate {
                              tilt: Float(water.angle),
                              night: night ?? nightTarget,
                              low: isLow ? 1 : 0)
-        let heights = water.heights(width: Double(size.width))
-        encoder.setRenderPipelineState(pipeline)
+        let ripples = water.ripples.map { Float($0) }
+        encoder.setRenderPipelineState(tools.seaStep)
         encoder.setFragmentBytes(&input, length: MemoryLayout<SeaInput>.stride, index: 0)
-        encoder.setFragmentBytes(heights, length: MemoryLayout<Float>.stride * heights.count, index: 1)
+        encoder.setFragmentBytes(ripples, length: MemoryLayout<Float>.stride * ripples.count, index: 1)
+        encoder.setFragmentTexture(tools.waves, index: 0)
+        encoder.setFragmentTexture(tools.light, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
         buffer.present(drawable)

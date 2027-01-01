@@ -15,8 +15,7 @@ import Testing
         let tilt = 20 * Double.pi / 180
         let angle = WaterSurface.levelAngle(gravityX: sin(tilt), gravityY: -cos(tilt))
         #expect(angle < -0.3 && angle > -tilt)
-        let heights = settle(angle).heights(width: 440)
-        #expect(heights.last! < -50 && heights.first! > 50)
+        #expect(abs(settle(angle).angle - angle) < 0.01)
         #expect(WaterSurface.levelAngle(gravityX: -sin(tilt), gravityY: -cos(tilt)) == -angle)
     }
 
@@ -38,12 +37,11 @@ import Testing
 
     @Test func 点一下会起波纹_过一会儿平静下来() {
         var water = settle(0)
-        let calm = water.heights(width: 440)
         water.splash(at: 0.5)
         for _ in 0..<6 { water.step(1 / 60, toward: 0) }
-        #expect(zip(water.heights(width: 440), calm).contains { abs($0 - $1) > 4 })
+        #expect(water.ripples.contains { abs($0) > 4 })
         for _ in 0..<900 { water.step(1 / 60, toward: 0) }
-        #expect(water.heights(width: 440).allSatisfy { abs($0) < 9 })
+        #expect(water.ripples.allSatisfy { abs($0) < 1 })
     }
 
     @Test func 卡顿或乱摇也不会坏() {
@@ -52,11 +50,38 @@ import Testing
             water.step(i % 7 == 0 ? 30 : 1 / 120, toward: i % 2 == 0 ? 0.56 : -0.56)
             if i % 5 == 0 { water.splash(at: Double(i % 11) / 10, strength: 900) }
         }
-        #expect(water.heights(width: 440).allSatisfy { $0.isFinite && abs($0) < 260 })
+        #expect(water.ripples.allSatisfy { $0.isFinite && abs($0) <= 60 })
         let before = water
         water.step(0, toward: 0)
         water.step(-1, toward: 0)
         #expect(water == before)
+    }
+}
+
+@Suite struct OceanWavesTests {
+    private let ocean = OceanWaves()
+
+    @Test func 每次都是同一片海() {
+        #expect(ocean.waves == OceanWaves().waves)
+        #expect(ocean.waves.count == OceanWaves.count)
+        #expect(ocean.waves != OceanWaves(seed: 1).waves)
+    }
+
+    @Test func 能无缝拼接_浪高合理() {
+        #expect(ocean.waves.allSatisfy { $0.across == $0.across.rounded() && $0.along == $0.along.rounded() })
+        #expect(ocean.waves.allSatisfy { abs($0.across) + abs($0.along) > 0 })
+        // 一张图有 256 格，最短的浪也要画得出来。
+        #expect(ocean.waves.allSatisfy { max(abs($0.across), abs($0.along)) < 64 })
+        // 所有浪都叠在一起，也不会高过屏幕。
+        let highest = ocean.waves.reduce(0) { $0 + $1.height }
+        #expect(highest > 0.05 && highest < 0.2)
+    }
+
+    @Test func 开一整天也不会坏() {
+        for seconds in [0, 1, 86_400, 10_000_000.0] {
+            #expect(ocean.table(at: seconds).allSatisfy { abs($0.w) < 6.3 && $0.z > 0 })
+        }
+        #expect(ocean.table(at: 1) != ocean.table(at: 2))
     }
 }
 

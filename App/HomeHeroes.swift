@@ -40,7 +40,7 @@ struct SeaHero: View {
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
-                        .background(Color(hex: 0x0A3F94, opacity: 0.42), in: Capsule())
+                        .background(Color(hex: 0x062A5C, opacity: 0.5), in: Capsule())
                         .overlay { Capsule().strokeBorder(.white.opacity(0.3), lineWidth: 1) }
                         .padding(.top, 2)
                 }
@@ -50,7 +50,8 @@ struct SeaHero: View {
                 .padding(.bottom, 8)
         }
         // 手机歪着时，字的一角可能露出水面，有影子才看得清。
-        .shadow(color: Color(hex: 0x06225F, opacity: 0.6), radius: 7, y: 2)
+        .shadow(color: Color(hex: 0x03204A, opacity: 0.55), radius: 2, y: 1)
+        .shadow(color: Color(hex: 0x03204A, opacity: 0.6), radius: 12, y: 2)
         .entrance(0)
     }
 }

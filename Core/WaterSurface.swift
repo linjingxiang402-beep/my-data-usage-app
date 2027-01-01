@@ -1,6 +1,7 @@
 import Foundation
 
-/// 会晃的水面。水整体像钟摆一样绕着水平位置来回晃，上面再叠加会传开的小波纹。
+/// 会晃的水面。水整体像钟摆一样绕着水平位置来回晃，上面再叠加会传开的波纹。
+/// 海上本来就有的浪在 OceanWaves 里。
 /// 只管计算，不管怎么画，所以可以直接测试。
 struct WaterSurface: Equatable, Sendable {
     static let count = 64
@@ -9,7 +10,8 @@ struct WaterSurface: Equatable, Sendable {
     private(set) var angle = 0.0
     private(set) var spin = 0.0
     private(set) var time = 0.0
-    private var ripples = [Double](repeating: 0, count: count)
+    /// 每个位置的水面被激起的波纹推低了多少（和屏幕坐标一样，往下是正）。
+    private(set) var ripples = [Double](repeating: 0, count: count)
     private var speeds = [Double](repeating: 0, count: count)
 
     /// 倾斜再厉害，水面也不超过这个角度，不然会把字全露出来。
@@ -52,18 +54,6 @@ struct WaterSurface: Equatable, Sendable {
         for i in 0..<Self.count {
             let distance = (Double(i) - center) / 2.4
             speeds[i] += strength * exp(-distance * distance)
-        }
-    }
-
-    /// 每个位置的水面比平均高度低多少（和屏幕坐标一样，往下是正）。
-    func heights(width: Double) -> [Float] {
-        let slope = tan(angle)
-        return (0..<Self.count).map { i in
-            let place = Double(i) / Double(Self.count - 1)
-            let swell = sin(place * 7.5 + time * 1.25) * 4.2
-                + sin(place * 13.1 - time * 1.9 + 1) * 2
-                + sin(place * 23 - time * 2.7) * 0.9
-            return Float(slope * (place - 0.5) * width + ripples[i] + swell)
         }
     }
 }

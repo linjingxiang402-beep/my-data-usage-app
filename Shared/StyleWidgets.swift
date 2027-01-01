@@ -27,72 +27,45 @@ private struct WidgetAmount: View {
 
 // MARK: 深海
 
-/// 天空、太阳和海。流量用得越多，海面越低。
+/// 和 App 主页同一片海。小组件自己不能动，所以用的是事先算好的静止画面。
+/// 流量用得越多，海面越低。
 struct SeaWidgetBackground: View {
     @Environment(\.colorScheme) private var scheme
     let summary: UsageSummary
 
+    /// 图片有多大，海面在图片里离顶上多远。
+    private static let picture = CGSize(width: 380, height: 214)
+    private static let seaLevel: CGFloat = 76
+
     var body: some View {
-        let isNight = scheme == .dark
         GeometryReader { space in
-            let width = space.size.width, height = space.size.height
-            // 文字都在水面以下，所以海面只在上面一小段里升降。
-            let depth = 0.24 + 0.18 * (1 - summary.remainingFraction)
-            let sea = height * CGFloat(depth)
-            let sun = CGPoint(x: width * 0.66, y: sea - 17)
-            ZStack(alignment: .topLeading) {
-                LinearGradient(colors: sky(isNight), startPoint: .top, endPoint: UnitPoint(x: 0.5, y: sea / height))
-                RadialGradient(colors: [(isNight ? Color(hex: 0xDCE8FF) : Color(hex: 0xFFE2A8)).opacity(0.9), .clear],
-                               center: UnitPoint(x: sun.x / width, y: sun.y / height), startRadius: 4, endRadius: 52)
-                Circle()
-                    .fill(isNight ? Color(hex: 0xE6EEFF) : Color(hex: 0xFFF6DA))
-                    .frame(width: 22, height: 22)
-                    .position(sun)
-                Water(level: 1.03 - depth, phase: 0.62, waveHeight: 3)
-                    .fill(Color(hex: isNight ? 0x1B3D78 : 0x5DB4EC))
-                Water(level: 1 - depth, waveHeight: 3.5)
-                    .fill(LinearGradient(colors: water(isNight), startPoint: UnitPoint(x: 0.5, y: sea / height), endPoint: .bottom))
-                light(from: sea, width: width, height: height)
-                    .opacity(isNight ? 0.5 : 1)
-                bubbles(from: sea, width: width, height: height)
+            ZStack {
+                // 万一图片没打开，也有个底色，白字不会看不见。
+                LinearGradient(colors: [Color(hex: 0x1F74D6), Color(hex: 0x06225F)], startPoint: .top, endPoint: .bottom)
+                if let image = cut(to: space.size) {
+                    Image(uiImage: image)
+                        .resizable()
+                }
             }
         }
     }
 
-    private func sky(_ isNight: Bool) -> [Color] {
-        if isNight { return [Color(hex: 0x070D22), Color(hex: 0x24355F)] }
-        return summary.isLow ? [Color(hex: 0x8E3F5C), Color(hex: 0xFF8C5A)] : [Color(hex: 0x86B8F0), Color(hex: 0xFBE3C6)]
-    }
-
-    private func water(_ isNight: Bool) -> [Color] {
-        isNight ? [Color(hex: 0x1A5AA6), Color(hex: 0x0A2C66), Color(hex: 0x04102E)]
-            : [Color(hex: 0x1A8EDB), Color(hex: 0x0C55BE), Color(hex: 0x06225F)]
-    }
-
-    private func light(from sea: CGFloat, width: CGFloat, height: CGFloat) -> some View {
-        Path { path in
-            for (top, size) in [(0.16, 0.05), (0.42, 0.07), (0.6, 0.04), (0.86, 0.06)] {
-                let spread = (top - 0.5) * 0.5
-                path.move(to: CGPoint(x: width * top, y: sea + 3))
-                path.addLine(to: CGPoint(x: width * (top + size), y: sea + 3))
-                path.addLine(to: CGPoint(x: width * (top + size * 2.4 + spread), y: height))
-                path.addLine(to: CGPoint(x: width * (top - size + spread), y: height))
-                path.closeSubpath()
-            }
-        }
-        .fill(LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0)],
-                             startPoint: UnitPoint(x: 0.5, y: sea / height), endPoint: UnitPoint(x: 0.5, y: 0.9)))
-        .blur(radius: 4)
-    }
-
-    private func bubbles(from sea: CGFloat, width: CGFloat, height: CGFloat) -> some View {
-        ForEach([0, 1, 2, 3, 4, 5], id: \.self) { index in
-            let size = CGFloat([7, 4, 5, 3, 6, 4][index])
-            Circle()
-                .strokeBorder(.white.opacity(0.4), lineWidth: 1)
-                .frame(width: size, height: size)
-                .position(x: width * [0.93, 0.86, 0.72, 0.55, 0.64, 0.95][index],
-                          y: sea + (height - sea) * [0.3, 0.42, 0.2, 0.34, 0.72, 0.8][index])
+    /// 只留小组件用得到的那一块。整张图太大，系统可能不显示。
+    private func cut(to size: CGSize) -> UIImage? {
+        let name = scheme == .dark ? "SeaNight" : summary.isLow ? "SeaLow" : "SeaDay"
+        guard size.width > 0, size.height > 0, let image = UIImage(named: name) else { return nil }
+        // 文字都在水面以下，所以海面只在上面一小段里升降。
+        let sea = size.height * CGFloat(0.26 + 0.14 * (1 - summary.remainingFraction))
+        // 放大到左右和下面都不留空。
+        let below = (size.height - sea) / (Self.picture.height - Self.seaLevel)
+        let scale = max(size.width / Self.picture.width, below, sea / Self.seaLevel)
+        let whole = CGSize(width: Self.picture.width * scale, height: Self.picture.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(x: (size.width - whole.width) * 0.5, y: sea - Self.seaLevel * scale,
+                                  width: whole.width, height: whole.height))
         }
     }
 }
@@ -122,7 +95,7 @@ struct SeaWidgetView: View {
                 }
             }
         }
-        .shadow(color: Color(hex: 0x06225F, opacity: 0.5), radius: 3, y: 1)
+        .shadow(color: Color(hex: 0x03204A, opacity: 0.75), radius: 4, y: 1)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         .overlay(alignment: .topLeading) {
             Text(summary.freshness)
@@ -138,7 +111,7 @@ struct SeaWidgetView: View {
         .padding(14)
     }
 
-    private var skyInk: Color { scheme == .dark || summary.isLow ? .white : Color(hex: 0x0B2A55) }
+    private var skyInk: Color { scheme == .dark ? .white : Color(hex: 0x0B2A55) }
 
     private func small(_ text: String) -> some View {
         Text(text).font(.system(size: 12, weight: .medium))

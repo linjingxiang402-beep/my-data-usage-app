@@ -65,7 +65,7 @@ struct Look {
     }
 
     static let sea = Look(
-        ink: .white, faint: .white.opacity(0.82), card: Color(hex: 0x0A3F94, opacity: 0.42), border: .white.opacity(0.22),
+        ink: .white, faint: .white.opacity(0.82), card: Color(hex: 0x062A5C, opacity: 0.5), border: .white.opacity(0.18),
         track: .white.opacity(0.24), carried: Color(hex: 0x7BF0E0), plan: .white,
         bar: fade(0x9FDCFF, 0x4FAEF5), today: fade(0xB9FFF3, 0x4BE0CB),
         accent: Color(hex: 0x7BF0E0), button: .white, buttonInk: Color(hex: 0x0C55BE))
